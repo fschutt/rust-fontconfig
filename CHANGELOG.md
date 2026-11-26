@@ -15,6 +15,8 @@ All notable changes to this project will be documented in this file.
 - Added `utils::walk_font_files()`, which hands each font file to a callback as the walk finds it.
 - Added `config::macos_font_asset_directories()` to list the font asset directories of a macOS `AssetsV2` directory.
 
+- Added `FcInstanceStore`, `FcInstanceKey` and `FcFontCache::set_instance_store()` to keep the instances `variable_instance()` makes between runs. Bytes a store returns are used only if they are a complete static font.
+
 ### Changed
 - A scan reads only the tables it needs of an `sfnt` file (the table directories, `head`, `OS/2`, the start of `post`, `name` and the best `cmap` subtable) with positioned reads, and reads a file of up to 256 KB whole. WOFF and WOFF2 files are still mapped.
 - Loading a manifest moves its patterns into the cache instead of cloning them, and normalizing a list of unicode ranges that is already sorted and disjoint skips the sort and the copy.
