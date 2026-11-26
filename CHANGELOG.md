@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+- Added `FcInstanceStore`, `FcInstanceKey` and `FcFontCache::set_instance_store()` to keep the instances `variable_instance()` makes between runs. Bytes a store returns are used only if they are a complete static font.
+
 ## [5.2.0] - 2026-11-23
 
 ### Added
