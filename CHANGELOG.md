@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+- Added `FcFontRegistry::set_builder_threads()` and `builder_thread_count()` to choose how many builder threads a scan starts. The default is unchanged: one fewer than the machine's cores, at least one.
+
 ## [5.2.0] - 2026-11-23
 
 ### Added
