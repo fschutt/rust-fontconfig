@@ -92,6 +92,28 @@ fn expand_coverage(faces: &mut [FontIndexEntry]) {
     }
 }
 
+/// Counts what loading a manifest did with its entries.
+///
+/// An entry is loaded only if its font file still has the size and modification time the manifest recorded.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CacheLoadReport {
+    /// Faces added to the registry.
+    pub loaded: usize,
+    /// Entries whose file has a different size or modification time than recorded, for example after an OS
+    /// update. They are not loaded, so the scan parses the file again.
+    pub changed: usize,
+    /// Entries whose file cannot be opened. They are not loaded.
+    pub missing: usize,
+}
+
+impl CacheLoadReport {
+    /// Whether no entry was changed or missing.
+    #[must_use]
+    pub const fn is_complete(&self) -> bool {
+        self.changed == 0 && self.missing == 0
+    }
+}
+
 impl FcFontRegistry {
     /// Load font metadata from the on-disk cache.
     #[cfg(not(target_family = "wasm"))]
@@ -100,8 +122,32 @@ impl FcFontRegistry {
     }
 
     /// Load font metadata from the on-disk cache at a specific path.
+    ///
+    /// Each entry's font file is checked against the size and modification time the manifest recorded.
+    ///
+    /// - Returns `Some(())` if the manifest was read and every entry is current. The registry is then marked
+    ///   as loaded from the cache, so a layout does not wait for the scan.
+    /// - Returns `None` if there is no usable manifest (missing, truncated, damaged or of another format).
+    /// - Returns `None` if some entry is stale. Current entries stay in the registry and are not parsed
+    ///   again, stale ones are left to the scan, and a layout waits for it as it does without a cache.
+    ///
+    /// [`Self::load_from_disk_cache_checked_at`] returns the counts.
     #[cfg(not(target_family = "wasm"))]
     pub fn load_from_disk_cache_at(&self, cache_path: &std::path::Path) -> Option<()> {
+        self.load_from_disk_cache_checked_at(cache_path)?
+            .is_complete()
+            .then_some(())
+    }
+
+    /// Like [`Self::load_from_disk_cache_at`], but returns the counts of loaded, changed and missing entries.
+    ///
+    /// Returns `None` if there is no usable manifest. Each entry's file is opened once without holding a
+    /// lock, and its size and modification time are compared with the manifest's.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn load_from_disk_cache_checked_at(
+        &self,
+        cache_path: &std::path::Path,
+    ) -> Option<CacheLoadReport> {
         use std::io::Read;
         let mut watch = Stopwatch::start();
         let mut file = std::fs::File::open(cache_path).ok()?;
@@ -116,17 +162,36 @@ impl FcFontRegistry {
             return None;
         }
 
+        // Check the files first, without holding a lock; a manifest lists hundreds of them.
+        let entries_total = manifest.entries.len() as u64;
+        let faces_total: u64 = manifest.entries.values().map(|e| e.font_indices.len() as u64).sum();
+        let mut report = CacheLoadReport::default();
+        let good: Vec<(String, FontCacheEntry)> = manifest
+            .entries
+            .into_iter()
+            .filter(|(path_str, entry)| match get_file_metadata(path_str) {
+                None => {
+                    report.missing += 1;
+                    false
+                }
+                Some((mtime_secs, file_size))
+                    if mtime_secs != entry.mtime_secs || file_size != entry.file_size =>
+                {
+                    report.changed += 1;
+                    false
+                }
+                Some(_) => true,
+            })
+            .collect();
+
         let mut state = self.cache.state_write();
         let mut processed = self.processed_paths.lock().ok()?;
         let mut completed = self.completed_paths.lock().ok()?;
-        self.stats.cache_entries.store(manifest.entries.len() as u64, Ordering::Relaxed);
-        self.stats.cache_faces.store(
-            manifest.entries.values().map(|e| e.font_indices.len() as u64).sum(),
-            Ordering::Relaxed,
-        );
+        self.stats.cache_entries.store(entries_total, Ordering::Relaxed);
+        self.stats.cache_faces.store(faces_total, Ordering::Relaxed);
 
-        // Consume the manifest so that its patterns move into the cache without a second clone.
-        for (path_str, entry) in manifest.entries {
+        // Consume the entries so that their patterns move into the cache without a second clone.
+        for (path_str, entry) in good {
             let pb = PathBuf::from(&path_str);
             processed.insert(pb.clone());
             completed.insert(pb);
@@ -143,14 +208,17 @@ impl FcFontRegistry {
                         bytes_hash,
                     },
                 );
+                report.loaded += 1;
             }
         }
 
         drop(state);
         self.stats.cache_insert.fetch_add(watch.lap(), Ordering::Relaxed);
-        self.cache_loaded.store(true, Ordering::Release);
+        if report.is_complete() {
+            self.cache_loaded.store(true, Ordering::Release);
+        }
 
-        Some(())
+        Some(report)
     }
 
     /// No-op on WASM — no filesystem access available.
@@ -162,6 +230,15 @@ impl FcFontRegistry {
     /// No-op on WASM — no filesystem access available.
     #[cfg(target_family = "wasm")]
     pub fn load_from_disk_cache_at(&self, _cache_path: &std::path::Path) -> Option<()> {
+        None
+    }
+
+    /// No-op on WASM — no filesystem access available.
+    #[cfg(target_family = "wasm")]
+    pub fn load_from_disk_cache_checked_at(
+        &self,
+        _cache_path: &std::path::Path,
+    ) -> Option<CacheLoadReport> {
         None
     }
 

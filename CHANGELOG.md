@@ -14,6 +14,7 @@ All notable changes to this project will be documented in this file.
 - Added `FcScanStats::first_claim` for the time the first builder began to parse a file.
 - Added `utils::walk_font_files()`, which hands each font file to a callback as the walk finds it.
 - Added `config::macos_font_asset_directories()` to list the font asset directories of a macOS `AssetsV2` directory.
+- Added `FcFontRegistry::load_from_disk_cache_checked_at()` and `CacheLoadReport` to load a manifest and get the counts of loaded, changed and missing entries.
 
 ### Changed
 - A scan reads only the tables it needs of an `sfnt` file (the table directories, `head`, `OS/2`, the start of `post`, `name` and the best `cmap` subtable) with positioned reads, and reads a file of up to 256 KB whole. WOFF and WOFF2 files are still mapped.
@@ -25,6 +26,7 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 - Fixed the builders of a scan starting only after the scout had listed every directory. The scout now hands the files to the builders in batches of 32 as its walk goes on, and each batch wakes them.
 - Fixed the scan on macOS walking all of `/System/Library/AssetsV2`, which holds no fonts outside its `com_apple_MobileAsset_Font*` directories. `config::font_directories()` and `FcFontCache::build()` now use only those directories of `AssetsV2`.
+- Fixed `FcFontRegistry::load_from_disk_cache_at` loading manifest entries whose font file changed or is missing. Such entries are left to the scan, `cache_loaded` is set only if none was stale, and the function returns `None` otherwise.
 
 ## [5.2.0] - 2026-11-23
 

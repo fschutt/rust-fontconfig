@@ -377,6 +377,9 @@ fn faces_that_cover_the_same_characters_share_one_coverage_in_the_manifest() {
     // if `last_is_kana`. Returns the size of the manifest and the coverage of each face loaded into another registry.
     let manifest_of = |tag: &str, faces: usize, last_is_kana: bool| -> (u64, Vec<Vec<UnicodeRange>>) {
         let tmp = TempDir::new(tag);
+        // The manifest is checked against its files on load, so the file has to exist.
+        let font_file = tmp.0.join("shared.ttc");
+        std::fs::write(&font_file, b"not a font").expect("a file");
         let registry = FcFontRegistry::new_with_config(FcScanConfig { font_dirs: Vec::new(), priority_families: Vec::new() });
         registry.set_persist_on_complete(false);
         for index in 0..faces {
@@ -388,7 +391,7 @@ fn faces_that_cover_the_same_characters_share_one_coverage_in_the_manifest() {
                     unicode_ranges: ranges,
                     ..FcPattern::default()
                 },
-                FcFontPath { path: "/nowhere/shared.ttc".to_string(), font_index: index, bytes_hash: 7 },
+                FcFontPath { path: font_file.to_string_lossy().into_owned(), font_index: index, bytes_hash: 7 },
             );
         }
         assert!(registry.save_to_disk_cache_at(&tmp.manifest()).is_some(), "the manifest is written");
