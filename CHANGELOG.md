@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- Fixed `FcFontRegistry::load_from_disk_cache_at` loading manifest entries whose font file changed or is missing. Such entries are left to the scan, `cache_loaded` is set only if none was stale, and the function returns `None` otherwise.
+
+### Added
+- Added `FcFontRegistry::load_from_disk_cache_checked_at()` and `CacheLoadReport` to load a manifest and get the counts of loaded, changed and missing entries.
+
 ## [5.2.0] - 2026-11-23
 
 ### Added
