@@ -240,5 +240,92 @@ fn manifest_profile(o: &Options, scanned: &FcFontRegistry) {
             total.as_secs_f64() * 1e6 / paths.len().max(1) as f64
         );
     }
+    for pass in 1..=3 {
+        let begun = Instant::now();
+        let mut found = 0usize;
+        for path in &paths {
+            if std::fs::File::open(path).and_then(|file| file.metadata()).is_ok() {
+                found += 1;
+            }
+        }
+        let total = begun.elapsed();
+        println!(
+            "== looking at the {} font files (open, fstat, close: what an app's check of a manifest may do), pass {pass}: {found} found, {:.2} ms, {:.1} us each",
+            paths.len(),
+            ms(total),
+            total.as_secs_f64() * 1e6 / paths.len().max(1) as f64
+        );
+    }
+    resolve_profile(o);
     let _ = std::fs::remove_file(&o.manifest);
+}
+
+/// What resolving the chain of a font stack costs: the first call on a cache a manifest was just loaded into (the chain is
+/// built) and the second (the memo answers), with the default scripts and with the Latin block alone, as an app's first layout
+/// asks for the blocks its text is in.
+fn resolve_profile(o: &Options) {
+    use rust_fontconfig::{FcWeight, PatternMatch, UnicodeRange};
+    let stacks: [&[&str]; 7] = [
+        &["sans-serif"],
+        &["serif"],
+        &["monospace"],
+        &["system-ui", "sans-serif"],
+        &["Arial", "Helvetica", "sans-serif"],
+        &["EB Garamond", "Georgia", "serif"],
+        &["Segoe UI", "Roboto", "Noto Sans", "sans-serif"],
+    ];
+    let latin = [UnicodeRange { start: 0x20, end: 0x24F }];
+    let hints: [(&str, Option<&[UnicodeRange]>); 2] = [("default scripts", None), ("latin", Some(&latin))];
+    for (label, hint) in hints {
+        for pass in 1..=2 {
+            let fresh = registry(o);
+            if fresh.load_from_disk_cache_at(&o.manifest).is_none() {
+                println!("== resolving chains: the manifest did not load");
+                return;
+            }
+            let mut first_total = Duration::ZERO;
+            let mut memo_total = Duration::ZERO;
+            let mut slowest = (Duration::ZERO, String::new(), 0usize);
+            for stack in stacks {
+                let families: Vec<String> = stack.iter().map(|f| (*f).to_string()).collect();
+                let begun = Instant::now();
+                let chain = fresh.cache.resolve_font_chain_with_scripts(
+                    &families,
+                    FcWeight::Normal,
+                    PatternMatch::False,
+                    PatternMatch::False,
+                    hint,
+                    &mut Vec::new(),
+                );
+                let first = begun.elapsed();
+                let begun = Instant::now();
+                let _ = fresh.cache.resolve_font_chain_with_scripts(
+                    &families,
+                    FcWeight::Normal,
+                    PatternMatch::False,
+                    PatternMatch::False,
+                    hint,
+                    &mut Vec::new(),
+                );
+                memo_total += begun.elapsed();
+                first_total += first;
+                let faces: usize = chain.css_fallbacks.iter().map(|g| g.fonts.len()).sum::<usize>()
+                    + chain.unicode_fallbacks.iter().map(|g| g.fonts.len()).sum::<usize>();
+                if first > slowest.0 {
+                    slowest = (first, stack.join(", "), faces);
+                }
+            }
+            println!(
+                "== resolving {} chains over {} faces, {label}, pass {pass}: first calls {:.2} ms in all ({:.2} ms each), memo {:.3} ms in all; slowest {:.2} ms ({}: {} faces in the chain)",
+                stacks.len(),
+                fresh.cache.list().len(),
+                ms(first_total),
+                ms(first_total) / stacks.len() as f64,
+                ms(memo_total),
+                ms(slowest.0),
+                slowest.1,
+                slowest.2
+            );
+        }
+    }
 }
