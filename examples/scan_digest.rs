@@ -6,7 +6,7 @@
 //! start of the scan to its end), which is not part of the comparison.
 //!
 //! ```text
-//! cargo run --release --features "async-registry" --example scan_digest -- [--dir PATH]...
+//! cargo run --release --features "async-registry" --example scan_digest -- [--dir PATH]... [--threads N]
 //! ```
 
 use std::{
@@ -20,10 +20,12 @@ use rust_fontconfig::{config::FcScanConfig, registry::FcFontRegistry};
 
 fn main() {
     let mut dirs: Vec<PathBuf> = Vec::new();
+    let mut threads = 0usize;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--dir" => dirs.push(PathBuf::from(args.next().expect("--dir wants a path"))),
+            "--threads" => threads = args.next().expect("--threads wants a number").parse().expect("a number"),
             other => panic!("unknown option {other}"),
         }
     }
@@ -33,6 +35,7 @@ fn main() {
         FcFontRegistry::new_with_config(FcScanConfig { font_dirs: dirs, priority_families: Vec::new() })
     };
     registry.set_persist_on_complete(false);
+    registry.set_builder_threads(threads);
     let begun = Instant::now();
     registry.spawn_scout_and_builders();
     let deadline = Instant::now() + Duration::from_secs(900);
