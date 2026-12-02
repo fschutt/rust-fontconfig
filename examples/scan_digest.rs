@@ -3,7 +3,7 @@
 //! One line per face, `path#index digest`, sorted: the digest covers the pattern the scan made of the face (names, style,
 //! coverage, metadata) and the hash of the file. Two builds of the library that read font files in different ways (the file
 //! mapped, or only the ranges the scan needs) must print the same lines. The first line is `# wall <ms> ms` (time from the
-//! start of the scan to its end), which is not part of the comparison.
+//! start of the scan to its end, and on Linux the CPU time the process used meanwhile), which is not part of the comparison.
 //!
 //! ```text
 //! cargo run --release --features "async-registry" --example scan_digest -- [--dir PATH]... [--threads N]
@@ -17,6 +17,16 @@ use std::{
 };
 
 use rust_fontconfig::{config::FcScanConfig, registry::FcFontRegistry};
+
+/// The CPU time this process has used so far, user and system, in milliseconds (Linux: `/proc/self/stat`, a tick is 10 ms).
+fn cpu_ms() -> Option<u64> {
+    let stat = std::fs::read_to_string("/proc/self/stat").ok()?;
+    // The fields after the command name, which is in parentheses and may hold spaces: state is the first, utime the 12th.
+    let after = stat.rsplit_once(')')?.1;
+    let fields: Vec<&str> = after.split_whitespace().collect();
+    let (utime, stime): (u64, u64) = (fields.get(11)?.parse().ok()?, fields.get(12)?.parse().ok()?);
+    Some((utime + stime) * 10)
+}
 
 fn main() {
     let mut dirs: Vec<PathBuf> = Vec::new();
@@ -36,6 +46,7 @@ fn main() {
     };
     registry.set_persist_on_complete(false);
     registry.set_builder_threads(threads);
+    let cpu_before = cpu_ms();
     let begun = Instant::now();
     registry.spawn_scout_and_builders();
     let deadline = Instant::now() + Duration::from_secs(900);
@@ -44,6 +55,7 @@ fn main() {
         std::thread::sleep(Duration::from_micros(500));
     }
     let wall = begun.elapsed();
+    let cpu = cpu_before.zip(cpu_ms()).map(|(before, after)| after.saturating_sub(before));
 
     let mut lines: Vec<String> = registry
         .cache
@@ -58,7 +70,10 @@ fn main() {
         })
         .collect();
     lines.sort();
-    println!("# wall {:.1} ms, {} faces", wall.as_secs_f64() * 1000.0, lines.len());
+    match cpu {
+        Some(cpu) => println!("# wall {:.1} ms, {} faces, cpu {cpu} ms", wall.as_secs_f64() * 1000.0, lines.len()),
+        None => println!("# wall {:.1} ms, {} faces", wall.as_secs_f64() * 1000.0, lines.len()),
+    }
     for line in lines {
         println!("{line}");
     }
