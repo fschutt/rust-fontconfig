@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
 use crate::registry::FcFontRegistry;
+use crate::stats::Stopwatch;
 use crate::{FcFontPath, FcPattern, FontId};
 
 /// Font cache manifest for on-disk serialization.
@@ -60,10 +61,14 @@ impl FcFontRegistry {
     #[cfg(not(target_family = "wasm"))]
     pub fn load_from_disk_cache_at(&self, cache_path: &std::path::Path) -> Option<()> {
         use std::io::Read;
+        let mut watch = Stopwatch::start();
         let mut file = std::fs::File::open(cache_path).ok()?;
         let mut data = Vec::new();
         file.read_to_end(&mut data).ok()?;
+        self.stats.cache_read.fetch_add(watch.lap(), Ordering::Relaxed);
+        self.stats.cache_bytes.store(data.len() as u64, Ordering::Relaxed);
         let manifest: FontManifest = bincode::deserialize(&data).ok()?;
+        self.stats.cache_decode.fetch_add(watch.lap(), Ordering::Relaxed);
 
         if manifest.version != FontManifest::CURRENT_VERSION {
             return None;
@@ -72,6 +77,11 @@ impl FcFontRegistry {
         let mut state = self.cache.state_write();
         let mut processed = self.processed_paths.lock().ok()?;
         let mut completed = self.completed_paths.lock().ok()?;
+        self.stats.cache_entries.store(manifest.entries.len() as u64, Ordering::Relaxed);
+        self.stats.cache_faces.store(
+            manifest.entries.values().map(|e| e.font_indices.len() as u64).sum(),
+            Ordering::Relaxed,
+        );
 
         manifest
             .entries
@@ -99,6 +109,7 @@ impl FcFontRegistry {
             });
 
         drop(state);
+        self.stats.cache_insert.fetch_add(watch.lap(), Ordering::Relaxed);
         self.cache_loaded.store(true, Ordering::Release);
 
         Some(())
@@ -127,6 +138,7 @@ impl FcFontRegistry {
     pub fn save_to_disk_cache_at(&self, cache_path: &std::path::Path) -> Option<()> {
         std::fs::create_dir_all(cache_path.parent()?).ok()?;
 
+        let mut watch = Stopwatch::start();
         let state = self.cache.state_read();
 
         let mut entries: BTreeMap<String, FontCacheEntry> = BTreeMap::new();
@@ -164,8 +176,16 @@ impl FcFontRegistry {
 
         // Drop the lock before touching the filesystem to avoid stalling readers/writers.
         drop(state);
+        self.stats.cache_collect.fetch_add(watch.lap(), Ordering::Relaxed);
+        self.stats.cache_entries.store(manifest.entries.len() as u64, Ordering::Relaxed);
+        self.stats.cache_faces.store(
+            manifest.entries.values().map(|e| e.font_indices.len() as u64).sum(),
+            Ordering::Relaxed,
+        );
 
         let data = bincode::serialize(&manifest).ok()?;
+        self.stats.cache_encode.fetch_add(watch.lap(), Ordering::Relaxed);
+        self.stats.cache_bytes.store(data.len() as u64, Ordering::Relaxed);
 
         let mut tmp_name = cache_path.file_name()?.to_os_string();
         tmp_name.push(alloc::format!(".tmp-{}", std::process::id()));
@@ -192,6 +212,7 @@ impl FcFontRegistry {
             let _ = std::fs::remove_file(&tmp_path);
             return None;
         }
+        self.stats.cache_write.fetch_add(watch.lap(), Ordering::Relaxed);
 
         Some(())
     }
