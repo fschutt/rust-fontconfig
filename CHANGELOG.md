@@ -18,6 +18,7 @@ All notable changes to this project will be documented in this file.
 - A scan reads only the tables it needs of an `sfnt` file (the table directories, `head`, `OS/2`, the start of `post`, `name` and the best `cmap` subtable) with positioned reads, and reads a file of up to 256 KB whole. WOFF and WOFF2 files are still mapped.
 - Loading a manifest moves its patterns into the cache instead of cloning them, and normalizing a list of unicode ranges that is already sorted and disjoint skips the sort and the copy.
 - The scout's walk takes an entry's type from its directory listing instead of one `stat` per entry.
+- A scan works out the `cmap` coverage once for each table of a font file, so the faces of a file that share a table share its coverage.
 
 ### Fixed
 - Fixed the builders of a scan starting only after the scout had listed every directory. The scout now hands the files to the builders in batches of 32 as its walk goes on, and each batch wakes them.
