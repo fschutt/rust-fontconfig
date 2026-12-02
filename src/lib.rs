@@ -89,8 +89,12 @@ pub mod config;
 #[cfg(feature = "std")]
 pub mod desktop;
 pub mod fallback;
+#[cfg(all(feature = "std", feature = "parsing"))]
+pub mod stats;
 pub mod utils;
 pub mod variation;
+#[cfg(all(feature = "std", feature = "parsing"))]
+pub use stats::{FcFileTiming, FcScanStats};
 #[cfg(feature = "std")]
 pub use config::{FcFallbackConfig, FcScriptFallback, GenericFamily};
 #[cfg(feature = "std")]
@@ -2991,7 +2995,10 @@ struct ParsedFontFace {
 
 /// Parse all font table data from a single font face and return the extracted patterns.
 #[cfg(all(feature = "std", feature = "parsing"))]
-fn parse_font_faces(font_bytes: &[u8]) -> Option<Vec<ParsedFontFace>> {
+fn parse_font_faces(
+    font_bytes: &[u8],
+    times: &mut stats::ParseTimes,
+) -> Option<Vec<ParsedFontFace>> {
     use allsorts::{
         binary::read::ReadScope,
         font_data::FontData,
@@ -3023,6 +3030,7 @@ fn parse_font_faces(font_bytes: &[u8]) -> Option<Vec<ParsedFontFace>> {
     let mut results = Vec::new();
 
     for font_index in 0..max_fonts {
+        let mut watch = stats::Stopwatch::start();
         let provider = font_file.table_provider(font_index).ok()?;
         let head_data = provider.table_data(tag::HEAD).ok()??.into_owned();
         let head_table = ReadScope::new(&head_data).read::<HeadTable>().ok()?;
@@ -3062,13 +3070,18 @@ fn parse_font_faces(font_bytes: &[u8]) -> Option<Vec<ParsedFontFace>> {
             FcStretch::from_u16(os2.us_width_class)
         });
 
+        times.tables += watch.lap();
+
         // Coverage comes from the cmap and nothing else: every codepoint the
         // face maps to a real glyph, exactly. See `cmap_coverage`.
         let unicode_ranges = cmap_coverage(&provider).unwrap_or_default();
+        times.cmap += watch.lap();
+        times.ranges += unicode_ranges.len() as u64;
 
         // Use the shared detect_monospace helper for PANOSE + hmtx fallback
         let is_monospace =
             detect_monospace(&provider, os2_table.as_ref(), detected_monospace).unwrap_or(false);
+        times.monospace += watch.lap();
 
         let name_data = provider.table_data(tag::NAME).ok()??.into_owned();
         let name_table = ReadScope::new(&name_data).read::<NameTable>().ok()?;
@@ -3111,6 +3124,7 @@ fn parse_font_faces(font_bytes: &[u8]) -> Option<Vec<ParsedFontFace>> {
         metadata.license_url = get_name_string(&name_data, NAME_ID_LICENSE_URL);
         metadata.preferred_family = get_name_string(&name_data, NAME_ID_PREFERRED_FAMILY);
         metadata.preferred_subfamily = get_name_string(&name_data, NAME_ID_PREFERRED_SUBFAMILY);
+        times.name += watch.lap();
 
         // One font can support multiple patterns
         let mut f_family = None;
@@ -3189,6 +3203,8 @@ fn parse_font_faces(font_bytes: &[u8]) -> Option<Vec<ParsedFontFace>> {
             pattern: pat,
             font_index: idx,
         }));
+        times.patterns += watch.lap();
+        times.faces += 1;
     }
 
     if results.is_empty() {
@@ -3201,9 +3217,21 @@ fn parse_font_faces(font_bytes: &[u8]) -> Option<Vec<ParsedFontFace>> {
 // Remaining implementation for font scanning, parsing, etc.
 #[cfg(all(feature = "std", feature = "parsing"))]
 pub(crate) fn FcParseFont(filepath: &PathBuf) -> Option<Vec<(FcPattern, FcFontPath)>> {
+    FcParseFontTimed(filepath, &mut stats::ParseTimes::default())
+}
+
+/// [`FcParseFont`], adding what each phase took to `times`.
+#[cfg(all(feature = "std", feature = "parsing"))]
+#[allow(non_snake_case)]
+pub(crate) fn FcParseFontTimed(
+    filepath: &PathBuf,
+    times: &mut stats::ParseTimes,
+) -> Option<Vec<(FcPattern, FcFontPath)>> {
     #[cfg(all(not(target_family = "wasm"), feature = "std"))]
     use mmapio::MmapOptions;
     use std::fs::File;
+
+    let mut watch = stats::Stopwatch::start();
 
     // Try parsing the font file and see if the postscript name matches
     let file = File::open(filepath).ok()?;
@@ -3213,11 +3241,15 @@ pub(crate) fn FcParseFont(filepath: &PathBuf) -> Option<Vec<(FcPattern, FcFontPa
 
     #[cfg(not(all(not(target_family = "wasm"), feature = "std")))]
     let font_bytes = std::fs::read(filepath).ok()?;
+    times.open_map += watch.lap();
+    times.bytes += font_bytes.len() as u64;
 
-    let faces = parse_font_faces(&font_bytes[..])?;
+    let faces = parse_font_faces(&font_bytes[..], times)?;
+    watch = stats::Stopwatch::start();
     let path_str = filepath.to_string_lossy().to_string();
     // Hash once per file using cheap sampled hash to avoid full file page-fault.
     let bytes_hash = crate::utils::content_dedup_hash_u64(&font_bytes[..]);
+    times.hash += watch.lap();
 
     Some(
         faces
@@ -3357,7 +3389,7 @@ pub fn FcParseFontBytes(font_bytes: &[u8], font_id: &str) -> Option<Vec<(FcPatte
 #[allow(non_snake_case)]
 pub fn FcParseFontPatterns(font_bytes: &[u8]) -> Option<Vec<FcPattern>> {
     Some(
-        parse_font_faces(font_bytes)?
+        parse_font_faces(font_bytes, &mut stats::ParseTimes::default())?
             .into_iter()
             .map(|face| face.pattern)
             .collect(),
@@ -3367,7 +3399,7 @@ pub fn FcParseFontPatterns(font_bytes: &[u8]) -> Option<Vec<FcPattern>> {
 /// Internal implementation for parsing font bytes.
 #[cfg(all(feature = "std", feature = "parsing"))]
 fn FcParseFontBytesInner(font_bytes: &[u8], font_id: &str) -> Option<Vec<(FcPattern, FcFont)>> {
-    let faces = parse_font_faces(font_bytes)?;
+    let faces = parse_font_faces(font_bytes, &mut stats::ParseTimes::default())?;
     let id = font_id.to_string();
     // One copy for all the faces of a collection (each record shares it).
     let bytes: alloc::sync::Arc<[u8]> = alloc::sync::Arc::from(font_bytes);

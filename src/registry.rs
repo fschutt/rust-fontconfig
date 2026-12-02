@@ -82,6 +82,12 @@ pub struct FcFontRegistry {
     // ── Operating system (for font family expansion) ──
     /// The OS identifier used to choose the default `scan_config` and generic fallbacks.
     pub os: OperatingSystem,
+
+    // ── Statistics ──
+    /// Where the scan spent its time ([`Self::scan_stats`]).
+    pub stats: crate::stats::ScanCounters,
+    /// Started when the registry was made: the marks of `stats` count from here.
+    pub(crate) created: crate::stats::Stopwatch,
 }
 
 impl std::fmt::Debug for FcFontRegistry {
@@ -148,7 +154,16 @@ impl FcFontRegistry {
             builder_threads: std::sync::atomic::AtomicUsize::new(0),
             scan_config,
             os: OperatingSystem::current(),
+            stats: crate::stats::ScanCounters::default(),
+            created: crate::stats::Stopwatch::start(),
         })
+    }
+
+    /// Where the scan spent its time so far: the scout's walk, the builders' phases (opening, the
+    /// tables of a face, putting it into the cache), the waits, and the manifest's read or write.
+    /// Cheap to call, any time; it prints as a table.
+    pub fn scan_stats(&self) -> crate::stats::FcScanStats {
+        self.stats.snapshot()
     }
 
     /// Returns the directories the scout is configured to walk.
