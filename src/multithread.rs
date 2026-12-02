@@ -9,12 +9,14 @@ use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use crate::stats::{FcFileTiming, ParseTimes, Stopwatch};
+
 use crate::config;
 use crate::registry::FcFontRegistry;
 use crate::scoring::{assign_scout_priority, FcBuildJob};
 #[cfg(target_os = "ios")]
 use crate::utils::is_font_file;
-use crate::FcParseFont;
+use crate::FcParseFontTimed;
 #[cfg(target_os = "ios")]
 use crate::OperatingSystem;
 
@@ -33,12 +35,15 @@ impl FcFontRegistry {
         let font_dirs = self.scan_config.font_dirs.clone();
         let common_token_sets = self.scan_config.priority_token_sets();
         let lazy = self.lazy_scout.load(Ordering::Acquire);
+        self.stats.scout_began.store(self.created.ns(), Ordering::Relaxed);
 
         // iOS: use CoreText enumeration because sandbox denies read_dir.
         #[cfg(target_os = "ios")]
         {
             if self.os == OperatingSystem::IOS {
+                let watch = Stopwatch::start();
                 let ios_paths = crate::mobile_ios::copy_available_font_urls();
+                self.stats.walk.fetch_add(watch.ns(), Ordering::Relaxed);
                 self.publish_ios_font_urls(ios_paths, &common_token_sets, lazy);
                 self.mark_scan_complete();
                 return;
@@ -54,13 +59,17 @@ impl FcFontRegistry {
                 continue;
             }
 
+            let walk = Stopwatch::start();
             let mut dir_paths: Vec<PathBuf> = Vec::new();
             collect_font_files_recursive(dir_path, &mut dir_paths);
+            self.stats.walk.fetch_add(walk.ns(), Ordering::Relaxed);
+            self.stats.listed_files.fetch_add(dir_paths.len() as u64, Ordering::Relaxed);
 
             if dir_paths.is_empty() {
                 continue;
             }
 
+            let register = Stopwatch::start();
             let Ok(mut known_paths) = self.known_paths.write() else {
                 return;
             };
@@ -92,6 +101,7 @@ impl FcFontRegistry {
                 drop(queue);
             }
             drop(known_paths);
+            self.stats.register.fetch_add(register.ns(), Ordering::Relaxed);
 
             // Notify callers waiting on progress.
             self.progress.notify_all();
@@ -115,6 +125,8 @@ impl FcFontRegistry {
             return;
         }
 
+        self.stats.listed_files.fetch_add(filtered.len() as u64, Ordering::Relaxed);
+        let register = Stopwatch::start();
         let Ok(mut known_paths) = self.known_paths.write() else {
             return;
         };
@@ -146,6 +158,7 @@ impl FcFontRegistry {
             drop(queue);
         }
         drop(known_paths);
+        self.stats.register.fetch_add(register.ns(), Ordering::Relaxed);
 
         self.progress.notify_all();
     }
@@ -188,10 +201,12 @@ impl FcFontRegistry {
 
         // Pop the highest-priority job.
         let job = {
+            let lock_watch = Stopwatch::start();
             let mut queue = match self.build_queue.lock() {
                 Ok(q) => q,
                 Err(_) => return BuilderStep::Exit,
             };
+            self.stats.lock_wait.fetch_add(lock_watch.ns(), Ordering::Relaxed);
 
             loop {
                 if self.shutdown.load(Ordering::Relaxed) {
@@ -211,6 +226,9 @@ impl FcFontRegistry {
                 {
                     // Only the winner of this transition persists the cache.
                     let is_winner = self.try_complete_build();
+                    if is_winner {
+                        self.stats.build_done.store(self.created.ns(), Ordering::Relaxed);
+                    }
                     // Release queue lock before touching the filesystem to avoid deadlocks and stalls.
                     drop(queue);
                     if is_winner && self.persist_on_complete.load(Ordering::Acquire) {
@@ -220,10 +238,12 @@ impl FcFontRegistry {
                 }
 
                 // Wait for a job or in-flight parse to finish, with a timeout to re-check shutdown.
-                queue = match self
+                let idle_watch = Stopwatch::start();
+                let waited = self
                     .queue_condvar
-                    .wait_timeout(queue, Duration::from_millis(100))
-                {
+                    .wait_timeout(queue, Duration::from_millis(100));
+                self.stats.idle.fetch_add(idle_watch.ns(), Ordering::Relaxed);
+                queue = match waited {
                     Ok((queue, timeout)) if timeout.timed_out() => {
                         drop(queue);
                         return BuilderStep::Continue;
@@ -242,10 +262,29 @@ impl FcFontRegistry {
         };
 
         if claimed {
-            if let Some(results) = FcParseFont(&job.path) {
+            let file_watch = Stopwatch::start();
+            let mut times = ParseTimes::default();
+            if let Some(results) = FcParseFontTimed(&job.path, &mut times) {
+                let insert_watch = Stopwatch::start();
                 for (pattern, font_path) in results {
                     self.insert_font(pattern, font_path);
                 }
+                self.stats.insert.fetch_add(insert_watch.ns(), Ordering::Relaxed);
+            } else {
+                self.stats.failed_files.fetch_add(1, Ordering::Relaxed);
+            }
+            self.stats.files.fetch_add(1, Ordering::Relaxed);
+            self.stats.parse.add(&times);
+            if self.stats.recording() {
+                self.stats.record(FcFileTiming {
+                    path: job.path.to_string_lossy().into_owned(),
+                    bytes: times.bytes,
+                    faces: times.faces,
+                    ranges: times.ranges,
+                    total: Duration::from_nanos(file_watch.ns()),
+                    cmap: Duration::from_nanos(times.cmap),
+                    name: Duration::from_nanos(times.name),
+                });
             }
 
             // Mark this file as fully completed (patterns inserted)
@@ -263,6 +302,7 @@ impl FcFontRegistry {
 
     /// Publish "the scout is done", notifying all waiters under lock.
     fn mark_scan_complete(&self) {
+        self.stats.scout_done.store(self.created.ns(), Ordering::Relaxed);
         {
             let _waiters = self.completed_paths.lock();
             self.scan_complete.store(true, Ordering::Release);
