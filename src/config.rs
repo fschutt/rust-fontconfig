@@ -792,6 +792,24 @@ impl FcFallbackConfig {
     }
 }
 
+/// The directories of the fonts macOS downloads on demand (Font Book's, the system's): the asset kinds `com_apple_MobileAsset_Font*`
+/// in `assets` (`/System/Library/AssetsV2`; `Font7` on macOS 15, the number follows the system). The rest of `AssetsV2` (speech,
+/// dictionaries, language models: 3 446 directories and 35 721 files on one Mac) holds no fonts, and a scan that walks all of it
+/// takes 100 to 400 ms to find nothing.
+pub fn macos_font_asset_directories(assets: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(assets) else {
+        return Vec::new();
+    };
+    let mut dirs: Vec<PathBuf> = entries
+        .flatten()
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with("com_apple_MobileAsset_Font"))
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .collect();
+    dirs.sort();
+    dirs
+}
+
 /// Static system font directories per OS.
 /// All font directories (system + user-specific).
 pub fn font_directories(os: OperatingSystem) -> Vec<PathBuf> {
@@ -800,7 +818,7 @@ pub fn font_directories(os: OperatingSystem) -> Vec<PathBuf> {
         OperatingSystem::MacOS => {
             dirs.push(PathBuf::from("/System/Library/Fonts"));
             dirs.push(PathBuf::from("/Library/Fonts"));
-            dirs.push(PathBuf::from("/System/Library/AssetsV2"));
+            dirs.extend(macos_font_asset_directories(Path::new("/System/Library/AssetsV2")));
             if let Ok(home) = std::env::var("HOME") {
                 dirs.push(PathBuf::from(format!("{}/Library/Fonts", home)));
             }

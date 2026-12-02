@@ -1829,12 +1829,17 @@ impl FcFontCache {
 
         #[cfg(target_os = "macos")]
         {
-            let font_dirs = vec![
+            let mut font_dirs = vec![
                 (None, "~/Library/Fonts".to_owned()),
                 (None, "/System/Library/Fonts".to_owned()),
                 (None, "/Library/Fonts".to_owned()),
-                (None, "/System/Library/AssetsV2".to_owned()),
             ];
+            // The downloaded fonts only: the rest of AssetsV2 is tens of thousands of files that are no fonts.
+            font_dirs.extend(
+                crate::config::macos_font_asset_directories(std::path::Path::new("/System/Library/AssetsV2"))
+                    .into_iter()
+                    .map(|dir| (None, dir.to_string_lossy().into_owned())),
+            );
 
             let font_entries = FcScanDirectoriesInner(&font_dirs);
             for (pattern, path) in font_entries {
