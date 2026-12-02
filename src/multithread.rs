@@ -319,11 +319,6 @@ impl FcFontRegistry {
     }
 }
 
-/// Append font files under `dir` to `results` (cycle-safe and depth-bounded).
-fn collect_font_files_recursive(dir: PathBuf, results: &mut Vec<PathBuf>) {
-    results.extend(crate::utils::collect_font_files(&dir));
-}
-
 impl FcFontRegistry {
     /// Write the freshly-completed scan to the on-disk manifest. Runs on the builder thread.
     #[cfg(all(feature = "cache", not(target_family = "wasm")))]
