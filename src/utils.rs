@@ -87,10 +87,18 @@ pub fn is_font_file(path: &std::path::Path) -> bool {
 /// Breadth-first walk of a directory yielding paths to files with recognized font extensions.
 #[cfg(feature = "std")]
 pub fn collect_font_files(root: &std::path::Path) -> alloc::vec::Vec<std::path::PathBuf> {
+    let mut files = alloc::vec::Vec::new();
+    walk_font_files(root, &mut |path| files.push(path));
+    files
+}
+
+/// [`collect_font_files`] handing each file to `found` as the walk meets it, so that the files of a big tree can be
+/// worked on while the rest of it is still being listed.
+#[cfg(feature = "std")]
+pub fn walk_font_files(root: &std::path::Path, found: &mut dyn FnMut(std::path::PathBuf)) {
     use std::collections::{BTreeSet, VecDeque};
     const MAX_DEPTH: usize = 32;
 
-    let mut files = alloc::vec::Vec::new();
     let mut visited: BTreeSet<std::path::PathBuf> = BTreeSet::new();
     let mut queue: VecDeque<(std::path::PathBuf, usize)> = VecDeque::new();
     queue.push_back((root.to_path_buf(), 0));
@@ -104,16 +112,22 @@ pub fn collect_font_files(root: &std::path::Path) -> alloc::vec::Vec<std::path::
         };
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.is_dir() {
+            // The entry's own type comes with the listing of its directory (no system call, no read of the file's inode: a
+            // cold disk read one per file); only a symbolic link is followed to see what it points to.
+            let is_dir = match entry.file_type() {
+                Ok(kind) if kind.is_symlink() => path.is_dir(),
+                Ok(kind) => kind.is_dir(),
+                Err(_) => path.is_dir(),
+            };
+            if is_dir {
                 if depth < MAX_DEPTH {
                     queue.push_back((path, depth + 1));
                 }
             } else if is_font_file(&path) {
-                files.push(path);
+                found(path);
             }
         }
     }
-    files
 }
 
 #[cfg(test)]
