@@ -361,3 +361,60 @@ fn build_completion_writes_the_real_manifest_without_any_explicit_save() {
         );
     }
 }
+
+/// Faces of a file that cover the same characters are written to the manifest with one coverage.
+///
+/// Three faces with a coverage of five thousand ranges (a CJK font's) make a manifest about the size of one
+/// coverage, and every face comes back with the coverage it had.
+#[test]
+fn faces_that_cover_the_same_characters_share_one_coverage_in_the_manifest() {
+    use rust_fontconfig::{FcFontPath, FcPattern, UnicodeRange};
+
+    let big: Vec<UnicodeRange> = (0..5000u32).map(|i| UnicodeRange { start: 10 * i, end: 10 * i + 4 }).collect();
+    let kana = vec![UnicodeRange { start: 0x3040, end: 0x30FF }];
+
+    // Writes a manifest of `faces` faces of one file. Each face covers `big`, except the last, which covers `kana`
+    // if `last_is_kana`. Returns the size of the manifest and the coverage of each face loaded into another registry.
+    let manifest_of = |tag: &str, faces: usize, last_is_kana: bool| -> (u64, Vec<Vec<UnicodeRange>>) {
+        let tmp = TempDir::new(tag);
+        let registry = FcFontRegistry::new_with_config(FcScanConfig { font_dirs: Vec::new(), priority_families: Vec::new() });
+        registry.set_persist_on_complete(false);
+        for index in 0..faces {
+            let ranges = if last_is_kana && index + 1 == faces { kana.clone() } else { big.clone() };
+            registry.insert_font(
+                FcPattern {
+                    name: Some(format!("Shared Face {index}")),
+                    family: Some("Shared".to_string()),
+                    unicode_ranges: ranges,
+                    ..FcPattern::default()
+                },
+                FcFontPath { path: "/nowhere/shared.ttc".to_string(), font_index: index, bytes_hash: 7 },
+            );
+        }
+        assert!(registry.save_to_disk_cache_at(&tmp.manifest()).is_some(), "the manifest is written");
+        let size = std::fs::metadata(tmp.manifest()).expect("the manifest").len();
+        let loaded = FcFontRegistry::new_with_config(FcScanConfig { font_dirs: Vec::new(), priority_families: Vec::new() });
+        assert!(loaded.load_from_disk_cache_at(&tmp.manifest()).is_some(), "the manifest loads");
+        let mut faces: Vec<(String, Vec<UnicodeRange>)> = loaded
+            .list()
+            .into_iter()
+            .map(|(pattern, _)| (pattern.name.unwrap_or_default(), pattern.unicode_ranges))
+            .collect();
+        faces.sort_by(|a, b| a.0.cmp(&b.0));
+        (size, faces.into_iter().map(|(_, ranges)| ranges).collect())
+    };
+
+    let (one, _) = manifest_of("one-face", 1, false);
+    let (three, loaded) = manifest_of("three-faces", 3, false);
+    assert!(three < 2 * one, "three faces of one coverage: {three} bytes against {one} for one");
+    assert_eq!(loaded.len(), 3);
+    for (index, ranges) in loaded.iter().enumerate() {
+        assert_eq!(ranges, &big, "face {index} came back with its coverage");
+    }
+
+    // A face with another coverage keeps its own.
+    let (_, mixed) = manifest_of("mixed", 3, true);
+    assert_eq!(mixed[0], big);
+    assert_eq!(mixed[1], big);
+    assert_eq!(mixed[2], kana);
+}
