@@ -13,6 +13,7 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 - A scan reads only the tables it needs of an `sfnt` file (the table directories, `head`, `OS/2`, the start of `post`, `name` and the best `cmap` subtable) with positioned reads, and reads a file of up to 256 KB whole. WOFF and WOFF2 files are still mapped.
+- Loading a manifest moves its patterns into the cache instead of cloning them, and normalizing a list of unicode ranges that is already sorted and disjoint skips the sort and the copy.
 
 ## [5.2.0] - 2026-11-23
 

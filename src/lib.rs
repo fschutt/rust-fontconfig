@@ -2187,6 +2187,12 @@ impl FcFontCache {
         if ranges.len() < 2 {
             return ranges;
         }
+        // Ranges that are already sorted and disjoint, as a scan and a manifest hold them, need no sort and no copy.
+        if ranges.windows(2).all(|w| w[0].start <= w[0].end && w[0].end.saturating_add(1) < w[1].start)
+            && ranges.last().is_some_and(|last| last.start <= last.end)
+        {
+            return ranges;
+        }
 
         ranges.sort_unstable();
 

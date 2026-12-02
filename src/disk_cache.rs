@@ -83,22 +83,15 @@ impl FcFontRegistry {
             Ordering::Relaxed,
         );
 
-        manifest
-            .entries
-            .iter()
-            .flat_map(|(path_str, entry)| {
-                let pb = PathBuf::from(path_str);
-                processed.insert(pb.clone());
-                completed.insert(pb);
-                let hash = entry.bytes_hash;
-                entry
-                    .font_indices
-                    .iter()
-                    .map(move |idx_entry| (path_str, hash, idx_entry))
-            })
-            .for_each(|(path_str, bytes_hash, idx_entry)| {
+        // Consume the manifest so that its patterns move into the cache without a second clone.
+        for (path_str, entry) in manifest.entries {
+            let pb = PathBuf::from(&path_str);
+            processed.insert(pb.clone());
+            completed.insert(pb);
+            let bytes_hash = entry.bytes_hash;
+            for idx_entry in entry.font_indices {
                 state.insert_disk_font(
-                    idx_entry.pattern.clone(),
+                    idx_entry.pattern,
                     FontId::new(),
                     FcFontPath {
                         path: path_str.clone(),
@@ -106,7 +99,8 @@ impl FcFontRegistry {
                         bytes_hash,
                     },
                 );
-            });
+            }
+        }
 
         drop(state);
         self.stats.cache_insert.fetch_add(watch.lap(), Ordering::Relaxed);
