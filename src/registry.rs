@@ -74,6 +74,8 @@ pub struct FcFontRegistry {
     pub lazy_scout: AtomicBool,
     /// How many builder threads a scan starts: 0 is one fewer than the machine's cores, at least one.
     pub builder_threads: std::sync::atomic::AtomicUsize,
+    /// Whether the builder threads lower their scheduling priority ([`Self::set_builder_low_priority`]).
+    pub builder_low_priority: AtomicBool,
 
     // ── Injected host knowledge ──
     /// Configuration defining where fonts live and which families to parse first.
@@ -152,6 +154,7 @@ impl FcFontRegistry {
             cache_loaded: AtomicBool::new(false),
             lazy_scout: AtomicBool::new(false),
             builder_threads: std::sync::atomic::AtomicUsize::new(0),
+            builder_low_priority: AtomicBool::new(false),
             scan_config,
             os: OperatingSystem::current(),
             stats: crate::stats::ScanCounters::default(),
@@ -187,6 +190,14 @@ impl FcFontRegistry {
     /// Takes effect for scans started after the call.
     pub fn set_builder_threads(&self, threads: usize) {
         self.builder_threads.store(threads, Ordering::Release);
+    }
+
+    /// Whether the builder threads run at a lower scheduling priority than the app's own threads (`false`, the default, is the
+    /// priority of the thread that started them). A scan that finds no manifest parses every font of the machine while the app
+    /// builds its first frame: at a lower priority the scheduler gives the processor to the app first and to the scan where the
+    /// app leaves it. Takes effect for scans started after the call.
+    pub fn set_builder_low_priority(&self, low: bool) {
+        self.builder_low_priority.store(low, Ordering::Release);
     }
 
     /// The number of builder threads a scan started now would use: what [`Self::set_builder_threads`] set, or one fewer
