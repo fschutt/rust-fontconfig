@@ -3027,10 +3027,11 @@ fn parse_font_faces(
 
     // Handle collections properly by iterating through all fonts
     let mut results = Vec::new();
+    let mut shared = SharedTables::default();
 
     for font_index in 0..max_fonts {
         let provider = InMemoryFace(font_file.table_provider(font_index).ok()?);
-        results.extend(parse_face(&provider, font_index, times)?);
+        results.extend(parse_face(&provider, font_index, &mut shared, times)?);
     }
 
     if results.is_empty() {
@@ -3047,6 +3048,37 @@ trait FaceTables: FontTableProvider {
     fn table_prefix(&self, tag: u32, max: usize) -> Option<alloc::borrow::Cow<'_, [u8]>>;
     /// The best Unicode subtable of `cmap` (see [`find_best_cmap_subtable`]), from its first byte to its end.
     fn cmap_best_subtable(&self) -> Option<alloc::borrow::Cow<'_, [u8]>>;
+    /// Where the `cmap` table of this face lies in its file (a number for the place and its length), so that the faces of
+    /// one file that share a table are known to: `None` when the face cannot say (its tables are copies).
+    fn cmap_identity(&self) -> Option<(u64, u64)> {
+        None
+    }
+}
+
+/// What a scan of one font file has worked out of tables that more than one of its faces use. The faces of a collection often
+/// share their `cmap` (the weights of a family; four tables for the 28 faces of a collection of Chinese fonts), and the coverage
+/// of a table of a CJK font takes tens of milliseconds to work out.
+#[cfg(all(feature = "std", feature = "parsing"))]
+#[derive(Default)]
+struct SharedTables {
+    /// The coverage of a `cmap` table, by [`FaceTables::cmap_identity`].
+    cmaps: Vec<((u64, u64), Vec<UnicodeRange>)>,
+}
+
+#[cfg(all(feature = "std", feature = "parsing"))]
+impl SharedTables {
+    /// The coverage of the `cmap` of `provider`, worked out once for each table of the file.
+    fn cmap_coverage(&mut self, provider: &impl FaceTables) -> Vec<UnicodeRange> {
+        let Some(identity) = provider.cmap_identity() else {
+            return cmap_coverage(provider).unwrap_or_default();
+        };
+        if let Some((_, ranges)) = self.cmaps.iter().find(|(known, _)| *known == identity) {
+            return ranges.clone();
+        }
+        let ranges = cmap_coverage(provider).unwrap_or_default();
+        self.cmaps.push((identity, ranges.clone()));
+        ranges
+    }
 }
 
 /// A face of a file the parser holds in memory (mapped, or read whole): the parser's own provider, wrapped.
@@ -3079,6 +3111,15 @@ impl<P: FontTableProvider> FaceTables for InMemoryFace<P> {
         })
     }
 
+    fn cmap_identity(&self) -> Option<(u64, u64)> {
+        use alloc::borrow::Cow;
+        match self.0.table_data(tag::CMAP).ok()?? {
+            // A table the parser lends from the bytes of the file: faces that share it hand out the same bytes.
+            Cow::Borrowed(bytes) => Some((bytes.as_ptr() as u64, bytes.len() as u64)),
+            Cow::Owned(_) => None,
+        }
+    }
+
     fn cmap_best_subtable(&self) -> Option<alloc::borrow::Cow<'_, [u8]>> {
         use alloc::borrow::Cow;
         let at = best_cmap_subtable_offset(&self.0.table_data(tag::CMAP).ok()??)?;
@@ -3099,6 +3140,10 @@ fn best_cmap_subtable_offset(cmap_data: &[u8]) -> Option<usize> {
 
 #[cfg(all(feature = "std", feature = "parsing", any(unix, windows)))]
 impl FaceTables for sparse::SparseFace<'_> {
+    fn cmap_identity(&self) -> Option<(u64, u64)> {
+        self.table_place(allsorts::tag::CMAP)
+    }
+
     fn table_prefix(&self, tag: u32, max: usize) -> Option<alloc::borrow::Cow<'_, [u8]>> {
         self.prefix(tag, max)
     }
@@ -3107,11 +3152,16 @@ impl FaceTables for sparse::SparseFace<'_> {
     }
 }
 
+#[cfg(all(test, feature = "std", feature = "parsing"))]
+#[path = "shared_tables_test.rs"]
+mod shared_tables_test;
+
 /// The patterns of one face of a font file.
 #[cfg(all(feature = "std", feature = "parsing"))]
 fn parse_face<F: FaceTables>(
     provider: &F,
     font_index: usize,
+    shared: &mut SharedTables,
     times: &mut stats::ParseTimes,
 ) -> Option<Vec<ParsedFontFace>> {
     use allsorts::{
@@ -3169,7 +3219,7 @@ fn parse_face<F: FaceTables>(
 
     // Coverage comes from the cmap and nothing else: every codepoint the
     // face maps to a real glyph, exactly. See `cmap_coverage`.
-    let unicode_ranges = cmap_coverage(provider).unwrap_or_default();
+    let unicode_ranges = shared.cmap_coverage(provider);
     times.cmap += watch.lap();
     times.ranges += unicode_ranges.len() as u64;
 
@@ -3418,11 +3468,12 @@ fn parse_sparse_file(
         (faces, bytes_hash)
     } else {
         let mut faces = Vec::new();
+        let mut shared = SharedTables::default();
         for (index, offset) in sparse.face_offsets()?.into_iter().enumerate() {
             let directory = stats::Stopwatch::start();
             let face = sparse.face(offset)?;
             times.preamble += directory.ns();
-            faces.extend(parse_face(&face, index, times)?);
+            faces.extend(parse_face(&face, index, &mut shared, times)?);
         }
         let hash = stats::Stopwatch::start();
         let head_len = len.min(utils::CONTENT_DEDUP_SAMPLE_BYTES);

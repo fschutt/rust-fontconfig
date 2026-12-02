@@ -169,6 +169,11 @@ impl SparseFace<'_> {
         self.tables.iter().copied().find(|t| t.tag == tag)
     }
 
+    /// Where the table `tag` lies in the file and how long it is (what two faces that share a table have in common).
+    pub(crate) fn table_place(&self, tag: u32) -> Option<(u64, u64)> {
+        self.record(tag).map(|record| (record.offset, record.length))
+    }
+
     /// At most the first `max` bytes of the table `tag`.
     pub(crate) fn prefix(&self, tag: u32, max: usize) -> Option<Cow<'_, [u8]>> {
         let record = self.record(tag)?;
