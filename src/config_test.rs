@@ -227,4 +227,30 @@ mod tests {
             }
         }
     }
+
+    /// Only the font asset directories of `AssetsV2` are listed, not other asset kinds (speech, dictionaries)
+    /// and not a file that has the name of a font asset.
+    #[test]
+    fn only_the_font_assets_of_assets_v2_are_scanned() {
+        let root = std::env::temp_dir().join(format!("rfc-assets-v2-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for dir in [
+            "com_apple_MobileAsset_Font8/ab12.asset/AssetData",
+            "com_apple_MobileAsset_Font7",
+            "com_apple_MobileAsset_UAF_Siri_DialogAssets/x/y",
+            "analytics",
+        ] {
+            std::fs::create_dir_all(root.join(dir)).expect("a directory");
+        }
+        std::fs::write(root.join("com_apple_MobileAsset_Font9"), "a file").expect("a file");
+
+        let found = macos_font_asset_directories(&root);
+        let names: Vec<String> = found
+            .iter()
+            .map(|path| path.file_name().expect("a name").to_string_lossy().into_owned())
+            .collect();
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(names, vec!["com_apple_MobileAsset_Font7", "com_apple_MobileAsset_Font8"]);
+        assert!(macos_font_asset_directories(&root.join("absent")).is_empty(), "a directory that is not there");
+    }
 }
