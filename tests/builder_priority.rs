@@ -44,22 +44,23 @@ fn a_scan_at_a_lower_priority_finds_what_a_scan_at_the_ordinary_one_finds() {
     assert_eq!(scan(true), ordinary);
 }
 
-/// The nice values of the threads of this process whose name starts with `prefix` (Linux: `/proc/self/task/<tid>`).
+/// The nice value in the `stat` file of a thread (Linux): the state is the first field after the name (which is in
+/// parentheses), the nice value the 17th.
+#[cfg(target_os = "linux")]
+fn nice_in(stat_file: &Path) -> Option<i64> {
+    let stat = std::fs::read_to_string(stat_file).ok()?;
+    let after = stat.rsplit_once(')')?.1;
+    after.split_whitespace().nth(16)?.parse().ok()
+}
+
+/// The nice values of the threads of this process whose name starts with `prefix` (`/proc/self/task/<tid>`).
 #[cfg(target_os = "linux")]
 fn nice_values(prefix: &str) -> Vec<i64> {
     let mut found = Vec::new();
     for entry in std::fs::read_dir("/proc/self/task").expect("the tasks of this process").flatten() {
         let name = std::fs::read_to_string(entry.path().join("comm")).unwrap_or_default();
-        if !name.trim().starts_with(prefix) {
-            continue;
-        }
-        let Ok(stat) = std::fs::read_to_string(entry.path().join("stat")) else {
-            continue;
-        };
-        // The fields after the name (which is in parentheses): the state is the first, the nice value the 17th.
-        let after = stat.rsplit_once(')').map(|(_, rest)| rest).unwrap_or_default();
-        if let Some(nice) = after.split_whitespace().nth(16).and_then(|value| value.parse().ok()) {
-            found.push(nice);
+        if name.trim().starts_with(prefix) {
+            found.extend(nice_in(&entry.path().join("stat")));
         }
     }
     found
@@ -104,7 +105,7 @@ fn builders_asked_to_run_at_a_lower_priority_have_a_higher_nice_value() {
 fn builders_keep_the_priority_of_their_parent_unless_asked() {
     let ordinary = builders_nice(false);
     assert_eq!(ordinary.len(), 2, "two builders: {ordinary:?}");
-    // The nice value this test's own threads have (the threads the builders were started from).
-    let own = nice_values("builder_priority").first().copied().unwrap_or(0);
+    // The nice value of this thread: the one the builders were started from.
+    let own = nice_in(Path::new("/proc/thread-self/stat")).expect("the nice value of this thread");
     assert!(ordinary.iter().all(|value| *value == own), "builders {ordinary:?}, parent {own}");
 }
