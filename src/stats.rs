@@ -77,6 +77,10 @@ pub(crate) struct ParseTimes {
     pub(crate) bytes: u64,
     /// Ranges of coverage of all the faces, before they are merged.
     pub(crate) ranges: u64,
+    /// Reading the font file's header and table directories, before the first face.
+    pub(crate) preamble: u64,
+    /// The whole of `FcParseFontTimed`, the unmapping of the file included.
+    pub(crate) whole: u64,
 }
 
 impl ParseTimes {
@@ -91,6 +95,8 @@ impl ParseTimes {
         self.faces += other.faces;
         self.bytes += other.bytes;
         self.ranges += other.ranges;
+        self.preamble += other.preamble;
+        self.whole += other.whole;
     }
 
     pub(crate) fn parse_total(&self) -> u64 {
@@ -164,6 +170,8 @@ pub(crate) struct ParseCounters {
     pub(crate) faces: AtomicU64,
     pub(crate) bytes: AtomicU64,
     pub(crate) ranges: AtomicU64,
+    pub(crate) preamble: AtomicU64,
+    pub(crate) whole: AtomicU64,
 }
 
 impl ParseCounters {
@@ -178,6 +186,8 @@ impl ParseCounters {
         self.faces.fetch_add(t.faces, Relaxed);
         self.bytes.fetch_add(t.bytes, Relaxed);
         self.ranges.fetch_add(t.ranges, Relaxed);
+        self.preamble.fetch_add(t.preamble, Relaxed);
+        self.whole.fetch_add(t.whole, Relaxed);
     }
 }
 
@@ -226,6 +236,8 @@ impl ScanCounters {
             patterns: ns(&self.parse.patterns),
             hash: ns(&self.parse.hash),
             insert: ns(&self.insert),
+            preamble: ns(&self.parse.preamble),
+            whole: ns(&self.parse.whole),
             files: n(&self.files),
             failed_files: n(&self.failed_files),
             faces: n(&self.parse.faces),
@@ -281,6 +293,11 @@ pub struct FcScanStats {
     pub hash: Duration,
     /// Putting the patterns into the cache (the write lock included).
     pub insert: Duration,
+    /// Reading the header and the table directories of a font file, before its first face.
+    pub preamble: Duration,
+    /// The whole of parsing the files: what the phases above do not account for is the unmapping of the
+    /// files, the header and what is between.
+    pub whole: Duration,
     /// Files parsed.
     pub files: u64,
     /// Files that did not parse.
@@ -377,6 +394,14 @@ impl fmt::Display for FcScanStats {
         ] {
             writeln!(f, "    {name:<18} {:9.1} ms {:5.1} %", ms(d), pct(d))?;
         }
+        let accounted = self.open_map + self.parse_total() + self.hash;
+        writeln!(
+            f,
+            "    file header        {:9.1} ms        of the parse of the files: {:.1} ms in all, {:.1} ms in none of the phases",
+            ms(self.preamble),
+            ms(self.whole),
+            ms(self.whole.saturating_sub(accounted + self.preamble))
+        )?;
         if self.cache_bytes > 0 {
             writeln!(
                 f,

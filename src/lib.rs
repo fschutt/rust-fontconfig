@@ -3023,8 +3023,10 @@ fn parse_font_faces(
         1
     };
 
+    let preamble = stats::Stopwatch::start();
     let scope = ReadScope::new(font_bytes);
     let font_file = scope.read::<FontData<'_>>().ok()?;
+    times.preamble += preamble.ns();
 
     // Handle collections properly by iterating through all fonts
     let mut results = Vec::new();
@@ -3224,6 +3226,19 @@ pub(crate) fn FcParseFont(filepath: &PathBuf) -> Option<Vec<(FcPattern, FcFontPa
 #[cfg(all(feature = "std", feature = "parsing"))]
 #[allow(non_snake_case)]
 pub(crate) fn FcParseFontTimed(
+    filepath: &PathBuf,
+    times: &mut stats::ParseTimes,
+) -> Option<Vec<(FcPattern, FcFontPath)>> {
+    let whole = stats::Stopwatch::start();
+    let result = FcParseFontMapped(filepath, times);
+    times.whole += whole.ns();
+    result
+}
+
+/// The body of [`FcParseFontTimed`]: the file is mapped and unmapped inside it.
+#[cfg(all(feature = "std", feature = "parsing"))]
+#[allow(non_snake_case)]
+fn FcParseFontMapped(
     filepath: &PathBuf,
     times: &mut stats::ParseTimes,
 ) -> Option<Vec<(FcPattern, FcFontPath)>> {
