@@ -10,6 +10,7 @@ All notable changes to this project will be documented in this file.
 - Added the `scan_profile` example, which scans the fonts of this machine and prints the scan statistics.
 - Added `utils::content_dedup_hash_parts()` to compute `content_dedup_hash_u64()` from the head and tail samples of a file.
 - Added the `scan_digest` example, which prints a digest of the patterns a scan finds.
+- Added `FcParseFontFile()` to parse a font file by its path, reading it the way a scan does.
 
 ### Changed
 - A scan reads only the tables it needs of an `sfnt` file (the table directories, `head`, `OS/2`, the start of `post`, `name` and the best `cmap` subtable) with positioned reads, and reads a file of up to 256 KB whole. WOFF and WOFF2 files are still mapped.

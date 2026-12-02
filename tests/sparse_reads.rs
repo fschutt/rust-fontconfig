@@ -164,6 +164,30 @@ fn a_collection_gives_the_patterns_of_each_face() {
 }
 
 #[test]
+fn a_font_file_is_parsed_by_its_path_as_a_scan_parses_it() {
+    let font = fixture("InstrumentSerif-Regular.ttf");
+    let mut padded = font.clone();
+    padded.resize(padded.len() + 300 * 1024, 0); // larger than the limit for files read whole
+    let dir = directory("byfile", &[("one.ttf", &font), ("padded.ttf", &padded), ("notes.ttf", b"this is no font")]);
+    for name in ["one.ttf", "padded.ttf"] {
+        let path = dir.join(name);
+        let parsed = rust_fontconfig::FcParseFontFile(&path).unwrap_or_else(|| panic!("{name} parses"));
+        let mut found: Vec<String> = parsed.iter().map(|(pattern, _)| format!("{pattern:?}")).collect();
+        let mut expected: Vec<String> = from_memory(&font).iter().map(|pattern| format!("{pattern:?}")).collect();
+        found.sort();
+        expected.sort();
+        assert_eq!(found, expected, "{name}: the patterns of the bytes");
+        for (_, at) in &parsed {
+            assert_eq!(at.path, path.to_string_lossy(), "{name}: the file");
+            assert_eq!(at.font_index, 0, "{name}: the face");
+        }
+    }
+    assert!(rust_fontconfig::FcParseFontFile(&dir.join("notes.ttf")).is_none(), "a file that is no font");
+    assert!(rust_fontconfig::FcParseFontFile(&dir.join("absent.ttf")).is_none(), "a file that is not there");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_collection_is_found_face_by_face() {
     let font = fixture("InstrumentSerif-Regular.ttf");
     let mut bytes = collection(&font, 3);
