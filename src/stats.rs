@@ -145,6 +145,7 @@ pub struct ScanCounters {
     // Marks, in nanoseconds since the registry was made.
     pub(crate) scout_began: AtomicU64,
     pub(crate) scout_done: AtomicU64,
+    pub(crate) first_claim: AtomicU64,
     pub(crate) build_done: AtomicU64,
     // Manifest.
     pub(crate) cache_read: AtomicU64,
@@ -249,6 +250,7 @@ impl ScanCounters {
             ranges: n(&self.parse.ranges),
             scout_began: ns(&self.scout_began),
             scout_done: ns(&self.scout_done),
+            first_claim: ns(&self.first_claim),
             build_done: ns(&self.build_done),
             cache_read: ns(&self.cache_read),
             cache_decode: ns(&self.cache_decode),
@@ -316,6 +318,8 @@ pub struct FcScanStats {
     pub scout_began: Duration,
     /// Time from the creation of the registry until the scout had listed everything.
     pub scout_done: Duration,
+    /// Time from the creation of the registry until the first builder began to parse a file.
+    pub first_claim: Duration,
     /// Time from the creation of the registry until the last builder finished.
     pub build_done: Duration,
     /// Time spent reading the manifest from disk.
@@ -371,7 +375,8 @@ impl fmt::Display for FcScanStats {
         )?;
         writeln!(
             f,
-            "builders done at {:8.1} ms   {} files ({} failed), {} faces, {:.1} MB mapped, {} ranges of coverage",
+            "builders began {:8.1} ms   done at {:8.1} ms   {} files ({} failed), {} faces, {:.1} MB of files, {} ranges of coverage",
+            ms(self.first_claim),
             ms(self.build_done),
             self.files,
             self.failed_files,

@@ -29,6 +29,9 @@ enum BuilderStep {
     Exit,
 }
 
+/// Number of files the scout finds before it hands them to the builders.
+const SCOUT_BATCH: usize = 32;
+
 impl FcFontRegistry {
     /// Scout thread: enumerates font directories and populates the build queue.
     pub(crate) fn scout_thread(&self) {
@@ -50,7 +53,8 @@ impl FcFontRegistry {
             }
         }
 
-        // Walk one directory at a time to minimize lock contention.
+        // Hand the files to the builders as the walk finds them, SCOUT_BATCH at a time. The first files are
+        // parsed while the rest of the tree is still being listed.
         for dir_path in font_dirs {
             if self.shutdown.load(Ordering::Relaxed) {
                 return;
@@ -60,79 +64,38 @@ impl FcFontRegistry {
             }
 
             let walk = Stopwatch::start();
-            let mut dir_paths: Vec<PathBuf> = Vec::new();
-            collect_font_files_recursive(dir_path, &mut dir_paths);
-            self.stats.walk.fetch_add(walk.ns(), Ordering::Relaxed);
-            self.stats.listed_files.fetch_add(dir_paths.len() as u64, Ordering::Relaxed);
-
-            if dir_paths.is_empty() {
-                continue;
-            }
-
-            let register = Stopwatch::start();
-            let Ok(mut known_paths) = self.known_paths.write() else {
-                return;
-            };
-            let mut queue_opt = (!lazy).then(|| self.build_queue.lock().ok()).flatten();
-
-            for path in &dir_paths {
-                let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-                let guessed_family = config::guess_family_from_filename(path);
-
-                known_paths
-                    .entry(guessed_family.clone())
-                    .or_insert_with(Vec::new)
-                    .push(path.clone());
-
-                if let Some(queue) = queue_opt.as_mut() {
-                    let all_tokens = config::tokenize_lowercase(stem);
-                    let priority = assign_scout_priority(&all_tokens, &common_token_sets);
-                    queue.push(FcBuildJob {
-                        priority,
-                        path: path.clone(),
-                        font_index: None,
-                        guessed_family,
-                    });
+            let mut registering = 0u64;
+            let mut batch: Vec<PathBuf> = Vec::with_capacity(SCOUT_BATCH);
+            crate::utils::walk_font_files(&dir_path, &mut |path| {
+                batch.push(path);
+                if batch.len() >= SCOUT_BATCH {
+                    registering += self.register_listed(&batch, &common_token_sets, lazy);
+                    batch.clear();
                 }
+            });
+            if !batch.is_empty() {
+                registering += self.register_listed(&batch, &common_token_sets, lazy);
             }
-
-            if let Some(mut queue) = queue_opt {
-                queue.sort();
-                drop(queue);
-            }
-            drop(known_paths);
-            self.stats.register.fetch_add(register.ns(), Ordering::Relaxed);
-
-            // Notify callers waiting on progress.
-            self.progress.notify_all();
+            self.stats.walk.fetch_add(walk.ns().saturating_sub(registering), Ordering::Relaxed);
         }
 
         self.mark_scan_complete();
     }
 
-    /// Merge a batch of CoreText-discovered font URLs into the registry.
-    #[cfg(target_os = "ios")]
-    fn publish_ios_font_urls(
-        &self,
-        ios_paths: Vec<PathBuf>,
-        common_token_sets: &[Vec<alloc::string::String>],
-        lazy: bool,
-    ) {
-        // Filter to recognized font extensions.
-        let filtered: Vec<PathBuf> = ios_paths.into_iter().filter(|p| is_font_file(p)).collect();
-
-        if filtered.is_empty() {
-            return;
-        }
-
-        self.stats.listed_files.fetch_add(filtered.len() as u64, Ordering::Relaxed);
+    /// Registers font files the scout found and returns how long it took, in nanoseconds.
+    ///
+    /// - Remembers each file by the family its name suggests.
+    /// - Puts a job for each file on the build queue, unless the scout is lazy.
+    /// - Wakes the builders and everyone waiting for progress.
+    fn register_listed(&self, paths: &[PathBuf], common_token_sets: &[Vec<alloc::string::String>], lazy: bool) -> u64 {
         let register = Stopwatch::start();
+        self.stats.listed_files.fetch_add(paths.len() as u64, Ordering::Relaxed);
         let Ok(mut known_paths) = self.known_paths.write() else {
-            return;
+            return register.ns();
         };
         let mut queue_opt = (!lazy).then(|| self.build_queue.lock().ok()).flatten();
 
-        for path in &filtered {
+        for path in paths {
             let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
             let guessed_family = config::guess_family_from_filename(path);
 
@@ -158,9 +121,31 @@ impl FcFontRegistry {
             drop(queue);
         }
         drop(known_paths);
-        self.stats.register.fetch_add(register.ns(), Ordering::Relaxed);
+        let took = register.ns();
+        self.stats.register.fetch_add(took, Ordering::Relaxed);
 
+        // Wake the builders, which wait on `queue_condvar` for a job.
+        self.queue_condvar.notify_all();
         self.progress.notify_all();
+        took
+    }
+
+    /// Merge a batch of CoreText-discovered font URLs into the registry.
+    #[cfg(target_os = "ios")]
+    fn publish_ios_font_urls(
+        &self,
+        ios_paths: Vec<PathBuf>,
+        common_token_sets: &[Vec<alloc::string::String>],
+        lazy: bool,
+    ) {
+        // Filter to recognized font extensions.
+        let filtered: Vec<PathBuf> = ios_paths.into_iter().filter(|p| is_font_file(p)).collect();
+
+        if filtered.is_empty() {
+            return;
+        }
+
+        self.register_listed(&filtered, common_token_sets, lazy);
     }
 
     /// Builder thread loop: pops jobs from the priority queue, parses fonts,
@@ -262,6 +247,10 @@ impl FcFontRegistry {
         };
 
         if claimed {
+            let _ = self
+                .stats
+                .first_claim
+                .compare_exchange(0, self.created.ns().max(1), Ordering::Relaxed, Ordering::Relaxed);
             let file_watch = Stopwatch::start();
             let mut times = ParseTimes::default();
             if let Some(results) = FcParseFontTimed(&job.path, &mut times) {
@@ -331,11 +320,6 @@ impl FcFontRegistry {
     }
 }
 
-/// Append font files under `dir` to `results` (cycle-safe and depth-bounded).
-fn collect_font_files_recursive(dir: PathBuf, results: &mut Vec<PathBuf>) {
-    results.extend(crate::utils::collect_font_files(&dir));
-}
-
 impl FcFontRegistry {
     /// Write the freshly-completed scan to the on-disk manifest. Runs on the builder thread.
     #[cfg(all(feature = "cache", not(target_family = "wasm")))]
@@ -351,3 +335,7 @@ impl FcFontRegistry {
     #[cfg(not(all(feature = "cache", not(target_family = "wasm"))))]
     fn persist_cache_on_build_complete(&self) {}
 }
+
+#[cfg(test)]
+#[path = "multithread_test.rs"]
+mod multithread_test;

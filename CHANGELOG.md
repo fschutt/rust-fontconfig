@@ -11,10 +11,16 @@ All notable changes to this project will be documented in this file.
 - Added `utils::content_dedup_hash_parts()` to compute `content_dedup_hash_u64()` from the head and tail samples of a file.
 - Added the `scan_digest` example, which prints a digest of the patterns a scan finds.
 - Added `FcParseFontFile()` to parse a font file by its path, reading it the way a scan does.
+- Added `FcScanStats::first_claim` for the time the first builder began to parse a file.
+- Added `utils::walk_font_files()`, which hands each font file to a callback as the walk finds it.
 
 ### Changed
 - A scan reads only the tables it needs of an `sfnt` file (the table directories, `head`, `OS/2`, the start of `post`, `name` and the best `cmap` subtable) with positioned reads, and reads a file of up to 256 KB whole. WOFF and WOFF2 files are still mapped.
 - Loading a manifest moves its patterns into the cache instead of cloning them, and normalizing a list of unicode ranges that is already sorted and disjoint skips the sort and the copy.
+- The scout's walk takes an entry's type from its directory listing instead of one `stat` per entry.
+
+### Fixed
+- Fixed the builders of a scan starting only after the scout had listed every directory. The scout now hands the files to the builders in batches of 32 as its walk goes on, and each batch wakes them.
 
 ## [5.2.0] - 2026-11-23
 
