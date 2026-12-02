@@ -37,13 +37,6 @@ fn scan(low_priority: bool) -> usize {
     registry.list().len()
 }
 
-#[test]
-fn a_scan_at_a_lower_priority_finds_what_a_scan_at_the_ordinary_one_finds() {
-    let ordinary = scan(false);
-    assert!(ordinary > 0, "premise: the fixtures hold fonts");
-    assert_eq!(scan(true), ordinary);
-}
-
 /// The nice value in the `stat` file of a thread (Linux): the state is the first field after the name (which is in
 /// parentheses), the nice value the 17th.
 #[cfg(target_os = "linux")]
@@ -69,6 +62,11 @@ fn nice_values(prefix: &str) -> Vec<i64> {
 /// Builders of a lazy scout wait for jobs and stay: the test reads the nice values of two of them.
 #[cfg(target_os = "linux")]
 fn builders_nice(low_priority: bool) -> Vec<i64> {
+    // Builders of an earlier registry of this process leave within 100 ms of its shutdown.
+    let left = Instant::now() + Duration::from_secs(10);
+    while !nice_values("rfc-font-build").is_empty() && Instant::now() < left {
+        std::thread::sleep(Duration::from_millis(10));
+    }
     let registry = FcFontRegistry::new_with_config(FcScanConfig {
         font_dirs: Vec::new(),
         priority_families: Vec::new(),
@@ -92,20 +90,23 @@ fn builders_nice(low_priority: bool) -> Vec<i64> {
     nice
 }
 
-#[cfg(target_os = "linux")]
+/// One test, run in order: the tests of a file run side by side, and the builders of another test carry the same thread names.
 #[test]
-fn builders_asked_to_run_at_a_lower_priority_have_a_higher_nice_value() {
-    let low = builders_nice(true);
-    assert_eq!(low.len(), 2, "two builders: {low:?}");
-    assert!(low.iter().all(|value| *value >= 10), "nice values of the builders: {low:?}");
-}
+fn builders_run_at_the_priority_they_are_asked_to_and_a_scan_finds_the_same_faces_at_either() {
+    let ordinary = scan(false);
+    assert!(ordinary > 0, "premise: the fixtures hold fonts");
+    assert_eq!(scan(true), ordinary, "a scan at the lower priority finds what a scan at the ordinary one finds");
 
-#[cfg(target_os = "linux")]
-#[test]
-fn builders_keep_the_priority_of_their_parent_unless_asked() {
-    let ordinary = builders_nice(false);
-    assert_eq!(ordinary.len(), 2, "two builders: {ordinary:?}");
-    // The nice value of this thread: the one the builders were started from.
-    let own = nice_in(Path::new("/proc/thread-self/stat")).expect("the nice value of this thread");
-    assert!(ordinary.iter().all(|value| *value == own), "builders {ordinary:?}, parent {own}");
+    #[cfg(target_os = "linux")]
+    {
+        let low = builders_nice(true);
+        assert_eq!(low.len(), 2, "two builders: {low:?}");
+        assert!(low.iter().all(|value| *value >= 10), "nice values of the builders asked for the lower priority: {low:?}");
+
+        let ordinary = builders_nice(false);
+        assert_eq!(ordinary.len(), 2, "two builders: {ordinary:?}");
+        // The nice value of this thread: the one the builders were started from.
+        let own = nice_in(Path::new("/proc/thread-self/stat")).expect("the nice value of this thread");
+        assert!(ordinary.iter().all(|value| *value == own), "builders {ordinary:?}, parent {own}");
+    }
 }
