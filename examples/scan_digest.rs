@@ -1,0 +1,62 @@
+//! A digest of what a scan of this machine's fonts finds, and how long the scan took.
+//!
+//! One line per face, `path#index digest`, sorted: the digest covers the pattern the scan made of the face (names, style,
+//! coverage, metadata) and the hash of the file. Two builds of the library that read font files in different ways (the file
+//! mapped, or only the ranges the scan needs) must print the same lines. The first line is `# wall <ms> ms` (time from the
+//! start of the scan to its end), which is not part of the comparison.
+//!
+//! ```text
+//! cargo run --release --features "async-registry" --example scan_digest -- [--dir PATH]...
+//! ```
+
+use std::{
+    collections::hash_map::DefaultHasher,
+    hash::{Hash, Hasher},
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+
+use rust_fontconfig::{config::FcScanConfig, registry::FcFontRegistry};
+
+fn main() {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--dir" => dirs.push(PathBuf::from(args.next().expect("--dir wants a path"))),
+            other => panic!("unknown option {other}"),
+        }
+    }
+    let registry = if dirs.is_empty() {
+        FcFontRegistry::new()
+    } else {
+        FcFontRegistry::new_with_config(FcScanConfig { font_dirs: dirs, priority_families: Vec::new() })
+    };
+    registry.set_persist_on_complete(false);
+    let begun = Instant::now();
+    registry.spawn_scout_and_builders();
+    let deadline = Instant::now() + Duration::from_secs(900);
+    while !registry.is_build_complete() {
+        assert!(Instant::now() < deadline, "the scan did not finish");
+        std::thread::sleep(Duration::from_micros(500));
+    }
+    let wall = begun.elapsed();
+
+    let mut lines: Vec<String> = registry
+        .cache
+        .list()
+        .into_iter()
+        .filter_map(|(pattern, id)| {
+            let font = registry.get_disk_font_path(&id)?;
+            let mut hasher = DefaultHasher::new();
+            format!("{pattern:?}").hash(&mut hasher);
+            font.bytes_hash.hash(&mut hasher);
+            Some(format!("{}#{} {:016x}", font.path, font.font_index, hasher.finish()))
+        })
+        .collect();
+    lines.sort();
+    println!("# wall {:.1} ms, {} faces", wall.as_secs_f64() * 1000.0, lines.len());
+    for line in lines {
+        println!("{line}");
+    }
+}
