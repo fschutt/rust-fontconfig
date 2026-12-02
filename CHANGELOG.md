@@ -8,6 +8,10 @@ All notable changes to this project will be documented in this file.
 - `FcFontRegistry::set_builder_threads` and `builder_thread_count`: how many builder threads a scan starts. `0`, the default, is what it always was (one fewer than the machine's cores, at least one). The count that is fastest depends on the disk (a cold scan of 1943 faces: one builder 1.1 s, three 0.43 s, eight 0.31 s on one machine; one builder 0.8 s, three 0.42 s, eight 0.47 s on another) and a whole scan uses 80 to 150 ms of processor time with any of them.
 - `FcFontRegistry::scan_stats` and `FcScanStats`: where a scan spent its time (the scout's walk, the builders' phases per face, the waits, the manifest's read, decode and write), counted by the registry and printed as a table; `registry.stats.set_record_files(true)` and `take_file_timings` keep the build time of every file. The `scan_profile` example runs a scan of this machine's fonts and prints all of it.
 
+### Changed
+- A scan reads the tables it needs of an `sfnt` file (the table directories, `head`, `OS/2`, the start of `post`, `name` and the best `cmap` subtable) with positioned reads instead of mapping the file and letting the kernel read around every page the parser touches; a file of up to 256 KB is read whole, in one request. The patterns and the content hash of every face are the same as before (the `scan_digest` example prints them per face). On a cold disk the scan of the 1943 faces of a desktop with the Noto fonts went from 1.0-1.1 s to 0.5-0.7 s (the 20 MB collections of CJK fonts took 900 ms each to map); with the files in the cache from 56 to 40 ms. WOFF and WOFF2 files are mapped as before.
+- Loading a manifest moves the patterns into the cache instead of cloning every one of them, and a list of unicode ranges that is sorted and disjoint is not sorted and copied again.
+
 ## [5.2.0] - 2026-11-23
 
 ### Added

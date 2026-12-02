@@ -3312,6 +3312,15 @@ pub(crate) fn FcParseFont(filepath: &PathBuf) -> Option<Vec<(FcPattern, FcFontPa
     FcParseFontTimed(filepath, &mut stats::ParseTimes::default())
 }
 
+/// The patterns of the faces of the font file at `path`, each with where it lies (the file and its index in it), read the way a
+/// scan reads a font: the tables a scan needs, not the whole file (a system font of an app on a phone is megabytes).
+/// `None` when the file cannot be read or holds no font face the parser reads.
+#[cfg(all(feature = "std", feature = "parsing"))]
+#[allow(non_snake_case)]
+pub fn FcParseFontFile(path: &std::path::Path) -> Option<Vec<(FcPattern, FcFontPath)>> {
+    FcParseFont(&path.to_path_buf())
+}
+
 /// [`FcParseFont`], adding what each phase took to `times`.
 #[cfg(all(feature = "std", feature = "parsing"))]
 #[allow(non_snake_case)]
