@@ -6,7 +6,7 @@
 
 /// Lowers the scheduling priority of the calling thread: the scheduler prefers the other threads of the process.
 ///
-/// Linux and Android: the nice value of the thread (a thread has its own: `setpriority` of "process" 0 is the calling thread).
+/// Linux and Android: the lowest nice value (19) for the thread (a thread has its own: `setpriority` of "process" 0 is the calling thread).
 /// macOS and iOS: the utility quality of service class (work the user is aware of and does not wait for). Windows: below normal.
 /// Other targets: nothing happens. A request the system refuses is ignored: the thread keeps the priority it had.
 pub(crate) fn lower_current_thread() {
@@ -16,7 +16,9 @@ pub(crate) fn lower_current_thread() {
             fn setpriority(which: i32, who: u32, prio: i32) -> i32;
         }
         const PRIO_PROCESS: i32 = 0;
-        const NICE: i32 = 10;
+        // The lowest: with nice 10 (a weight a ninth of the app's thread) eight builders together weigh as much as the thread
+        // they should leave the processor to.
+        const NICE: i32 = 19;
         // SAFETY: a plain system call with integers: it changes the scheduling parameters of the calling thread only.
         unsafe {
             setpriority(PRIO_PROCESS, 0, NICE);

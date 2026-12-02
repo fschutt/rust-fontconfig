@@ -81,7 +81,7 @@ fn builders_nice(low_priority: bool) -> Vec<i64> {
     while Instant::now() < deadline {
         nice = nice_values("rfc-font-build");
         // Two builders, each with the priority it will keep (a thread sets it as its first step: wait for the change).
-        if nice.len() == 2 && (!low_priority || nice.iter().all(|value| *value >= 10)) {
+        if nice.len() == 2 && (!low_priority || nice.iter().all(|value| *value >= 19)) {
             break;
         }
         std::thread::sleep(Duration::from_millis(10));
@@ -101,7 +101,7 @@ fn builders_run_at_the_priority_they_are_asked_to_and_a_scan_finds_the_same_face
     {
         let low = builders_nice(true);
         assert_eq!(low.len(), 2, "two builders: {low:?}");
-        assert!(low.iter().all(|value| *value >= 10), "nice values of the builders asked for the lower priority: {low:?}");
+        assert!(low.iter().all(|value| *value >= 19), "nice values of the builders asked for the lower priority: {low:?}");
 
         let ordinary = builders_nice(false);
         assert_eq!(ordinary.len(), 2, "two builders: {ordinary:?}");
