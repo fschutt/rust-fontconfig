@@ -8,10 +8,14 @@ All notable changes to this project will be documented in this file.
 - `FcFontRegistry::set_builder_threads` and `builder_thread_count`: how many builder threads a scan starts. `0`, the default, is what it always was (one fewer than the machine's cores, at least one). The count that is fastest depends on the disk (a cold scan of 1943 faces: one builder 1.1 s, three 0.43 s, eight 0.31 s on one machine; one builder 0.8 s, three 0.42 s, eight 0.47 s on another) and a whole scan uses 80 to 150 ms of processor time with any of them.
 - `FcFontRegistry::scan_stats` and `FcScanStats`: where a scan spent its time (the scout's walk, the builders' phases per face, the waits, the manifest's read, decode and write), counted by the registry and printed as a table; `registry.stats.set_record_files(true)` and `take_file_timings` keep the build time of every file. The `scan_profile` example runs a scan of this machine's fonts and prints all of it.
 - `FcParseFontFile(path)`: the patterns of a font file by its path, read the way a scan reads it (an app that registers one system font it was told the path of reads four tables, not megabytes).
+- `FcScanStats::first_claim`: when the first builder began to parse a file.
 
 ### Changed
 - A scan reads the tables it needs of an `sfnt` file (the table directories, `head`, `OS/2`, the start of `post`, `name` and the best `cmap` subtable) with positioned reads instead of mapping the file and letting the kernel read around every page the parser touches; a file of up to 256 KB is read whole, in one request. The patterns and the content hash of every face are the same as before (the `scan_digest` example prints them per face). The scan of the 1943 faces of a Linux machine with the Noto fonts went from 660 ms to 401 ms with the files cold (3 builders, 4 cores) and from 75 ms to 45 ms with the files in the cache; a Mac's 768 faces from 1.6 s to 0.59 s cold. WOFF and WOFF2 files are mapped as before.
 - Loading a manifest moves the patterns into the cache instead of cloning every one of them, and a list of unicode ranges that is sorted and disjoint is not sorted and copied again.
+
+### Fixed
+- The builders of a scan started when the scout had listed EVERY directory (it queued the files of a directory and never woke the condition variable they wait on): the scout now hands the files to the builders in batches of 32 as its walk goes on, and every batch wakes them. The first builder began 33 ms into a scan of 1943 faces and begins 3.6 ms into it now; the walk takes an entry's type from its directory listing instead of one `stat` per entry (27 ms to 11 ms cold).
 
 ## [5.2.0] - 2026-11-23
 
