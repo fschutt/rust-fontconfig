@@ -3090,14 +3090,14 @@ impl<P: FontTableProvider> FaceTables for InMemoryFace<P> {
 }
 
 /// Where the best Unicode subtable starts in the `cmap` table `cmap_data`.
-#[cfg(all(feature = "std", feature = "parsing"))]
+#[cfg(all(feature = "std", feature = "parsing", any(unix, windows)))]
 fn best_cmap_subtable_offset(cmap_data: &[u8]) -> Option<usize> {
     use allsorts::{binary::read::ReadScope, tables::cmap::Cmap};
     let cmap = ReadScope::new(cmap_data).read::<Cmap<'_>>().ok()?;
     Some(find_best_cmap_subtable(&cmap)?.offset as usize)
 }
 
-#[cfg(all(feature = "std", feature = "parsing"))]
+#[cfg(all(feature = "std", feature = "parsing", any(unix, windows)))]
 impl FaceTables for sparse::SparseFace<'_> {
     fn table_prefix(&self, tag: u32, max: usize) -> Option<alloc::borrow::Cow<'_, [u8]>> {
         self.prefix(tag, max)
