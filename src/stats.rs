@@ -141,6 +141,7 @@ pub struct ScanCounters {
     // ── marks, nanoseconds after the scout began ──
     pub(crate) scout_began: AtomicU64,
     pub(crate) scout_done: AtomicU64,
+    pub(crate) first_claim: AtomicU64,
     pub(crate) build_done: AtomicU64,
     // ── the manifest ──
     pub(crate) cache_read: AtomicU64,
@@ -245,6 +246,7 @@ impl ScanCounters {
             ranges: n(&self.parse.ranges),
             scout_began: ns(&self.scout_began),
             scout_done: ns(&self.scout_done),
+            first_claim: ns(&self.first_claim),
             build_done: ns(&self.build_done),
             cache_read: ns(&self.cache_read),
             cache_decode: ns(&self.cache_decode),
@@ -304,7 +306,7 @@ pub struct FcScanStats {
     pub failed_files: u64,
     /// Faces parsed.
     pub faces: u64,
-    /// Bytes of the files parsed (mapped, not all read).
+    /// Bytes of the files parsed: their sizes, a scan reads only part of the bigger ones.
     pub bytes: u64,
     /// Ranges of coverage of all the faces, before they are merged.
     pub ranges: u64,
@@ -312,6 +314,8 @@ pub struct FcScanStats {
     pub scout_began: Duration,
     /// When the scout had listed everything.
     pub scout_done: Duration,
+    /// When the first builder began to parse a file.
+    pub first_claim: Duration,
     /// When the last builder finished.
     pub build_done: Duration,
     /// Reading the manifest from the disk.
@@ -367,7 +371,8 @@ impl fmt::Display for FcScanStats {
         )?;
         writeln!(
             f,
-            "builders done at {:8.1} ms   {} files ({} failed), {} faces, {:.1} MB mapped, {} ranges of coverage",
+            "builders began {:8.1} ms   done at {:8.1} ms   {} files ({} failed), {} faces, {:.1} MB of files, {} ranges of coverage",
+            ms(self.first_claim),
             ms(self.build_done),
             self.files,
             self.failed_files,
