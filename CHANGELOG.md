@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Added
-- `FcFontRegistry::set_builder_threads` and `builder_thread_count`: how many builder threads a scan starts. `0`, the default, is what it always was (one fewer than the machine's cores, at least one); an app on a phone sets `1` so that the scan of a start without a manifest does not take the CPUs of its first frame.
+- `FcFontRegistry::set_builder_threads` and `builder_thread_count`: how many builder threads a scan starts. `0`, the default, is what it always was (one fewer than the machine's cores, at least one). The count that is fastest depends on the disk (a cold scan of 1943 faces: one builder 1.1 s, three 0.43 s, eight 0.31 s on one machine; one builder 0.8 s, three 0.42 s, eight 0.47 s on another) and a whole scan uses 80 to 150 ms of processor time with any of them.
 - `FcFontRegistry::scan_stats` and `FcScanStats`: where a scan spent its time (the scout's walk, the builders' phases per face, the waits, the manifest's read, decode and write), counted by the registry and printed as a table; `registry.stats.set_record_files(true)` and `take_file_timings` keep the build time of every file. The `scan_profile` example runs a scan of this machine's fonts and prints all of it.
 
 ## [5.2.0] - 2026-11-23

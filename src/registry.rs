@@ -182,9 +182,12 @@ impl FcFontRegistry {
     }
 
     /// How many builder threads [`Self::spawn_scout_and_builders`] starts: `0`, the default, is one fewer than the
-    /// machine's cores, at least one (what it always was). A start with no manifest parses every font of the machine
-    /// while the app builds its first frame, and the builders take the CPUs that frame needs: an app on a phone sets `1`.
-    /// Takes effect for scans started after the call.
+    /// machine's cores, at least one (what it always was). More builders overlap the waits for the disk, fewer leave
+    /// processors to the app. A cold scan of 1943 faces takes 1.1 s with one builder and 0.43 s with three on one machine
+    /// (0.8 s and 0.42 s on another) and uses the same 80 to 150 ms of processor time with either; which count is the
+    /// fastest depends on the disk (eight were 28 % faster than three on one machine and 11 % slower on another), so the
+    /// default stays what it was and this is the knob for a machine whose disk is known. Takes effect for scans started
+    /// after the call.
     pub fn set_builder_threads(&self, threads: usize) {
         self.builder_threads.store(threads, Ordering::Release);
     }

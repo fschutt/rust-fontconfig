@@ -56,7 +56,7 @@ impl Stopwatch {
 /// counters after the file.
 #[derive(Debug, Default, Clone, Copy)]
 pub(crate) struct ParseTimes {
-    /// `File::open` and the memory map (or the read).
+    /// `File::open` and the first read of the file (the mapping of a file the parser unpacks).
     pub(crate) open_map: u64,
     /// The `head`, `post` and `OS/2` tables of every face.
     pub(crate) tables: u64,
