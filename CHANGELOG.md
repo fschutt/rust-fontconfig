@@ -8,6 +8,11 @@ All notable changes to this project will be documented in this file.
 - Added `FcFontRegistry::set_builder_threads()` and `builder_thread_count()` to choose how many builder threads a scan starts. The default is unchanged: one fewer than the machine's cores, at least one.
 - Added `FcFontRegistry::scan_stats()` and `FcScanStats` to report where a scan spends its time: the scout's walk, the builders' phases per face, their waits and the manifest's read, decode and write. `registry.stats.set_record_files(true)` and `take_file_timings()` keep the build time of every file.
 - Added the `scan_profile` example, which scans the fonts of this machine and prints the scan statistics.
+- Added `utils::content_dedup_hash_parts()` to compute `content_dedup_hash_u64()` from the head and tail samples of a file.
+- Added the `scan_digest` example, which prints a digest of the patterns a scan finds.
+
+### Changed
+- A scan reads only the tables it needs of an `sfnt` file (the table directories, `head`, `OS/2`, the start of `post`, `name` and the best `cmap` subtable) with positioned reads, and reads a file of up to 256 KB whole. WOFF and WOFF2 files are still mapped.
 
 ## [5.2.0] - 2026-11-23
 

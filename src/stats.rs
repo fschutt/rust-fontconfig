@@ -59,7 +59,7 @@ impl Stopwatch {
 /// It is added to the registry's counters after the file.
 #[derive(Debug, Default, Clone, Copy)]
 pub(crate) struct ParseTimes {
-    /// `File::open` and the memory map, or the read where there is no mapping.
+    /// `File::open`, the reads of the file and, for a file the parser unpacks, its memory map.
     pub(crate) open_map: u64,
     /// The `head`, `post` and `OS/2` tables of every face.
     pub(crate) tables: u64,
@@ -281,7 +281,7 @@ pub struct FcScanStats {
     pub idle: Duration,
     /// Time the builders spent waiting for the queue's lock.
     pub lock_wait: Duration,
-    /// Time spent opening files and mapping them.
+    /// Time spent opening files, reading them and, for files the parser unpacks, mapping them.
     pub open_map: Duration,
     /// Time spent on the `head`, `post` and `OS/2` tables.
     pub tables: Duration,
@@ -308,7 +308,7 @@ pub struct FcScanStats {
     pub failed_files: u64,
     /// Number of faces parsed.
     pub faces: u64,
-    /// Total size in bytes of the files parsed. They are mapped, not read whole.
+    /// Total size in bytes of the files parsed. A scan reads only part of the larger ones.
     pub bytes: u64,
     /// Number of coverage ranges of all the faces, before they are merged.
     pub ranges: u64,

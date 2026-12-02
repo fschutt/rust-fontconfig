@@ -89,6 +89,8 @@ pub mod config;
 #[cfg(feature = "std")]
 pub mod desktop;
 pub mod fallback;
+#[cfg(all(feature = "std", feature = "parsing", any(unix, windows)))]
+mod sparse;
 #[cfg(all(feature = "std", feature = "parsing"))]
 pub mod stats;
 pub mod utils;
@@ -2999,18 +3001,7 @@ fn parse_font_faces(
     font_bytes: &[u8],
     times: &mut stats::ParseTimes,
 ) -> Option<Vec<ParsedFontFace>> {
-    use allsorts::{
-        binary::read::ReadScope,
-        font_data::FontData,
-        get_name::fontcode_get_name,
-        post::PostTable,
-        tables::{os2::Os2, HeadTable, NameTable},
-        tag,
-    };
-    use std::collections::BTreeSet;
-
-    const FONT_SPECIFIER_NAME_ID: u16 = 4;
-    const FONT_SPECIFIER_FAMILY_ID: u16 = 1;
+    use allsorts::{binary::read::ReadScope, font_data::FontData};
 
     let max_fonts = if font_bytes.len() >= 12 && &font_bytes[0..4] == b"ttcf" {
         // Read numFonts from TTC header (offset 8, 4 bytes)
@@ -3032,181 +3023,8 @@ fn parse_font_faces(
     let mut results = Vec::new();
 
     for font_index in 0..max_fonts {
-        let mut watch = stats::Stopwatch::start();
-        let provider = font_file.table_provider(font_index).ok()?;
-        let head_data = provider.table_data(tag::HEAD).ok()??.into_owned();
-        let head_table = ReadScope::new(&head_data).read::<HeadTable>().ok()?;
-
-        let is_bold = head_table.is_bold();
-        let is_italic = head_table.is_italic();
-        let mut detected_monospace = None;
-
-        let post_data = provider.table_data(tag::POST).ok()??;
-        if let Ok(post_table) = ReadScope::new(&post_data).read::<PostTable>() {
-            // isFixedPitch here - https://learn.microsoft.com/en-us/typography/opentype/spec/post#header
-            detected_monospace = Some(post_table.header.is_fixed_pitch != 0);
-        }
-
-        // OS/2 table is optional; get properties if present.
-        let os2_data = provider.table_data(tag::OS_2).ok().flatten();
-        let os2_table = os2_data
-            .as_deref()
-            .and_then(|data| ReadScope::new(data).read_dep::<Os2>(data.len()).ok());
-
-        // Extract additional style information
-        let is_oblique = os2_table.as_ref().is_some_and(|os2| {
-            os2.fs_selection
-                .contains(allsorts::tables::os2::FsSelectionFlag::OBLIQUE)
-        });
-        // Without OS/2 the only weight signal is the `head.macStyle` bold bit, so
-        // the face lands on Bold or Normal rather than a precise class.
-        let weight = os2_table.as_ref().map_or(
-            if is_bold {
-                FcWeight::Bold
-            } else {
-                FcWeight::Normal
-            },
-            |os2| FcWeight::from_u16(os2.us_weight_class),
-        );
-        let stretch = os2_table.as_ref().map_or(FcStretch::Normal, |os2| {
-            FcStretch::from_u16(os2.us_width_class)
-        });
-
-        times.tables += watch.lap();
-
-        // Coverage comes from the cmap and nothing else: every codepoint the
-        // face maps to a real glyph, exactly. See `cmap_coverage`.
-        let unicode_ranges = cmap_coverage(&provider).unwrap_or_default();
-        times.cmap += watch.lap();
-        times.ranges += unicode_ranges.len() as u64;
-
-        // Use the shared detect_monospace helper for PANOSE + hmtx fallback
-        let is_monospace =
-            detect_monospace(&provider, os2_table.as_ref(), detected_monospace).unwrap_or(false);
-        times.monospace += watch.lap();
-
-        let name_data = provider.table_data(tag::NAME).ok()??.into_owned();
-        let name_table = ReadScope::new(&name_data).read::<NameTable>().ok()?;
-
-        // Extract metadata from name table
-        let mut metadata = FcFontMetadata::default();
-
-        const NAME_ID_COPYRIGHT: u16 = 0;
-        const NAME_ID_FAMILY: u16 = 1;
-        const NAME_ID_SUBFAMILY: u16 = 2;
-        const NAME_ID_UNIQUE_ID: u16 = 3;
-        const NAME_ID_FULL_NAME: u16 = 4;
-        const NAME_ID_VERSION: u16 = 5;
-        const NAME_ID_POSTSCRIPT_NAME: u16 = 6;
-        const NAME_ID_TRADEMARK: u16 = 7;
-        const NAME_ID_MANUFACTURER: u16 = 8;
-        const NAME_ID_DESIGNER: u16 = 9;
-        const NAME_ID_DESCRIPTION: u16 = 10;
-        const NAME_ID_VENDOR_URL: u16 = 11;
-        const NAME_ID_DESIGNER_URL: u16 = 12;
-        const NAME_ID_LICENSE: u16 = 13;
-        const NAME_ID_LICENSE_URL: u16 = 14;
-        const NAME_ID_PREFERRED_FAMILY: u16 = 16;
-        const NAME_ID_PREFERRED_SUBFAMILY: u16 = 17;
-
-        metadata.copyright = get_name_string(&name_data, NAME_ID_COPYRIGHT);
-        metadata.font_family = get_name_string(&name_data, NAME_ID_FAMILY);
-        metadata.font_subfamily = get_name_string(&name_data, NAME_ID_SUBFAMILY);
-        metadata.full_name = get_name_string(&name_data, NAME_ID_FULL_NAME);
-        metadata.unique_id = get_name_string(&name_data, NAME_ID_UNIQUE_ID);
-        metadata.version = get_name_string(&name_data, NAME_ID_VERSION);
-        metadata.postscript_name = get_name_string(&name_data, NAME_ID_POSTSCRIPT_NAME);
-        metadata.trademark = get_name_string(&name_data, NAME_ID_TRADEMARK);
-        metadata.manufacturer = get_name_string(&name_data, NAME_ID_MANUFACTURER);
-        metadata.designer = get_name_string(&name_data, NAME_ID_DESIGNER);
-        metadata.id_description = get_name_string(&name_data, NAME_ID_DESCRIPTION);
-        metadata.designer_url = get_name_string(&name_data, NAME_ID_DESIGNER_URL);
-        metadata.manufacturer_url = get_name_string(&name_data, NAME_ID_VENDOR_URL);
-        metadata.license = get_name_string(&name_data, NAME_ID_LICENSE);
-        metadata.license_url = get_name_string(&name_data, NAME_ID_LICENSE_URL);
-        metadata.preferred_family = get_name_string(&name_data, NAME_ID_PREFERRED_FAMILY);
-        metadata.preferred_subfamily = get_name_string(&name_data, NAME_ID_PREFERRED_SUBFAMILY);
-        times.name += watch.lap();
-
-        // One font can support multiple patterns
-        let mut f_family = None;
-
-        let patterns = name_table
-            .name_records
-            .iter()
-            .filter_map(|name_record| {
-                let name_id = name_record.name_id;
-                if name_id == FONT_SPECIFIER_FAMILY_ID {
-                    if let Ok(Some(family)) =
-                        fontcode_get_name(&name_data, FONT_SPECIFIER_FAMILY_ID)
-                    {
-                        f_family = Some(family);
-                    }
-                    None
-                } else if name_id == FONT_SPECIFIER_NAME_ID {
-                    let family = f_family.as_ref()?;
-                    let name = fontcode_get_name(&name_data, FONT_SPECIFIER_NAME_ID).ok()??;
-                    if name.to_bytes().is_empty() {
-                        None
-                    } else {
-                        let mut name_str = String::from_utf8_lossy(name.to_bytes()).to_string();
-                        let mut family_str = String::from_utf8_lossy(family.as_bytes()).to_string();
-                        if name_str.starts_with('.') {
-                            name_str = name_str[1..].to_string();
-                        }
-                        if family_str.starts_with('.') {
-                            family_str = family_str[1..].to_string();
-                        }
-                        Some((
-                            FcPattern {
-                                name: Some(name_str),
-                                family: Some(family_str),
-                                bold: if is_bold {
-                                    PatternMatch::True
-                                } else {
-                                    PatternMatch::False
-                                },
-                                italic: if is_italic {
-                                    PatternMatch::True
-                                } else {
-                                    PatternMatch::False
-                                },
-                                oblique: if is_oblique {
-                                    PatternMatch::True
-                                } else {
-                                    PatternMatch::False
-                                },
-                                monospace: if is_monospace {
-                                    PatternMatch::True
-                                } else {
-                                    PatternMatch::False
-                                },
-                                condensed: if stretch <= FcStretch::Condensed {
-                                    PatternMatch::True
-                                } else {
-                                    PatternMatch::False
-                                },
-                                weight,
-                                stretch,
-                                unicode_ranges: unicode_ranges.clone(),
-                                metadata: metadata.clone(),
-                                render_config: FcFontRenderConfig::default(),
-                            },
-                            font_index,
-                        ))
-                    }
-                } else {
-                    None
-                }
-            })
-            .collect::<BTreeSet<_>>();
-
-        results.extend(patterns.into_iter().map(|(pat, idx)| ParsedFontFace {
-            pattern: pat,
-            font_index: idx,
-        }));
-        times.patterns += watch.lap();
-        times.faces += 1;
+        let provider = InMemoryFace(font_file.table_provider(font_index).ok()?);
+        results.extend(parse_face(&provider, font_index, times)?);
     }
 
     if results.is_empty() {
@@ -3214,6 +3032,272 @@ fn parse_font_faces(
     } else {
         Some(results)
     }
+}
+
+/// The tables of one face, as a scan reads them.
+#[cfg(all(feature = "std", feature = "parsing"))]
+trait FaceTables: FontTableProvider {
+    /// Returns at most the first `max` bytes of the table `tag`, or `None` if the face has no such table.
+    fn table_prefix(&self, tag: u32, max: usize) -> Option<alloc::borrow::Cow<'_, [u8]>>;
+    /// Returns the best Unicode subtable of `cmap` (see [`find_best_cmap_subtable`]), from its first byte to its end.
+    fn cmap_best_subtable(&self) -> Option<alloc::borrow::Cow<'_, [u8]>>;
+}
+
+/// A face of a file that the parser holds in memory, mapped or read whole. Wraps the parser's own provider.
+#[cfg(all(feature = "std", feature = "parsing"))]
+struct InMemoryFace<P>(P);
+
+#[cfg(all(feature = "std", feature = "parsing"))]
+impl<P: FontTableProvider> FontTableProvider for InMemoryFace<P> {
+    fn table_data(&self, tag: u32) -> Result<Option<alloc::borrow::Cow<'_, [u8]>>, allsorts::error::ParseError> {
+        self.0.table_data(tag)
+    }
+    fn has_table(&self, tag: u32) -> bool {
+        self.0.has_table(tag)
+    }
+    fn table_tags(&self) -> Option<Vec<u32>> {
+        self.0.table_tags()
+    }
+}
+
+#[cfg(all(feature = "std", feature = "parsing"))]
+impl<P: FontTableProvider> FaceTables for InMemoryFace<P> {
+    fn table_prefix(&self, tag: u32, max: usize) -> Option<alloc::borrow::Cow<'_, [u8]>> {
+        use alloc::borrow::Cow;
+        Some(match self.0.table_data(tag).ok()?? {
+            Cow::Borrowed(bytes) => Cow::Borrowed(&bytes[..bytes.len().min(max)]),
+            Cow::Owned(mut bytes) => {
+                bytes.truncate(max);
+                Cow::Owned(bytes)
+            }
+        })
+    }
+
+    fn cmap_best_subtable(&self) -> Option<alloc::borrow::Cow<'_, [u8]>> {
+        use alloc::borrow::Cow;
+        let at = best_cmap_subtable_offset(&self.0.table_data(tag::CMAP).ok()??)?;
+        Some(match self.0.table_data(tag::CMAP).ok()?? {
+            Cow::Borrowed(bytes) => Cow::Borrowed(bytes.get(at..)?),
+            Cow::Owned(bytes) => Cow::Owned(bytes.get(at..)?.to_vec()),
+        })
+    }
+}
+
+/// Returns where the best Unicode subtable starts in the `cmap` table `cmap_data`.
+#[cfg(all(feature = "std", feature = "parsing"))]
+fn best_cmap_subtable_offset(cmap_data: &[u8]) -> Option<usize> {
+    use allsorts::{binary::read::ReadScope, tables::cmap::Cmap};
+    let cmap = ReadScope::new(cmap_data).read::<Cmap<'_>>().ok()?;
+    Some(find_best_cmap_subtable(&cmap)?.offset as usize)
+}
+
+#[cfg(all(feature = "std", feature = "parsing", any(unix, windows)))]
+impl FaceTables for sparse::SparseFace<'_> {
+    fn table_prefix(&self, tag: u32, max: usize) -> Option<alloc::borrow::Cow<'_, [u8]>> {
+        self.prefix(tag, max)
+    }
+    fn cmap_best_subtable(&self) -> Option<alloc::borrow::Cow<'_, [u8]>> {
+        self.cmap_subtable(best_cmap_subtable_offset)
+    }
+}
+
+/// Returns the patterns of one face of a font file.
+#[cfg(all(feature = "std", feature = "parsing"))]
+fn parse_face<F: FaceTables>(
+    provider: &F,
+    font_index: usize,
+    times: &mut stats::ParseTimes,
+) -> Option<Vec<ParsedFontFace>> {
+    use allsorts::{
+        binary::read::ReadScope,
+        get_name::fontcode_get_name,
+        tables::{os2::Os2, HeadTable, NameTable},
+        tag,
+    };
+    use std::collections::BTreeSet;
+
+    const FONT_SPECIFIER_NAME_ID: u16 = 4;
+    const FONT_SPECIFIER_FAMILY_ID: u16 = 1;
+
+    let mut watch = stats::Stopwatch::start();
+    let head_data = provider.table_data(tag::HEAD).ok()??.into_owned();
+    let head_table = ReadScope::new(&head_data).read::<HeadTable>().ok()?;
+
+    let is_bold = head_table.is_bold();
+    let is_italic = head_table.is_italic();
+    let mut detected_monospace = None;
+
+    // Only the header of `post` is read. `isFixedPitch` is the u32 at offset 12; the glyph names that follow are not needed.
+    // https://learn.microsoft.com/en-us/typography/opentype/spec/post#header
+    let post_head = provider.table_prefix(tag::POST, 32)?;
+    if let Some(is_fixed_pitch) = post_head.get(12..16) {
+        detected_monospace = Some(u32::from_be_bytes([is_fixed_pitch[0], is_fixed_pitch[1], is_fixed_pitch[2], is_fixed_pitch[3]]) != 0);
+    }
+
+    // OS/2 table is optional; get properties if present.
+    let os2_data = provider.table_data(tag::OS_2).ok().flatten();
+    let os2_table = os2_data
+        .as_deref()
+        .and_then(|data| ReadScope::new(data).read_dep::<Os2>(data.len()).ok());
+
+    // Extract additional style information
+    let is_oblique = os2_table.as_ref().is_some_and(|os2| {
+        os2.fs_selection
+            .contains(allsorts::tables::os2::FsSelectionFlag::OBLIQUE)
+    });
+    // Without OS/2 the only weight signal is the `head.macStyle` bold bit, so
+    // the face lands on Bold or Normal rather than a precise class.
+    let weight = os2_table.as_ref().map_or(
+        if is_bold {
+            FcWeight::Bold
+        } else {
+            FcWeight::Normal
+        },
+        |os2| FcWeight::from_u16(os2.us_weight_class),
+    );
+    let stretch = os2_table.as_ref().map_or(FcStretch::Normal, |os2| {
+        FcStretch::from_u16(os2.us_width_class)
+    });
+
+    times.tables += watch.lap();
+
+    // Coverage comes from the cmap and nothing else: every codepoint the
+    // face maps to a real glyph, exactly. See `cmap_coverage`.
+    let unicode_ranges = cmap_coverage(provider).unwrap_or_default();
+    times.cmap += watch.lap();
+    times.ranges += unicode_ranges.len() as u64;
+
+    // Use the shared detect_monospace helper for PANOSE + hmtx fallback
+    let is_monospace =
+        detect_monospace(provider, os2_table.as_ref(), detected_monospace).unwrap_or(false);
+    times.monospace += watch.lap();
+
+    let name_data = provider.table_data(tag::NAME).ok()??.into_owned();
+    let name_table = ReadScope::new(&name_data).read::<NameTable>().ok()?;
+
+    // Extract metadata from name table
+    let mut metadata = FcFontMetadata::default();
+
+    const NAME_ID_COPYRIGHT: u16 = 0;
+    const NAME_ID_FAMILY: u16 = 1;
+    const NAME_ID_SUBFAMILY: u16 = 2;
+    const NAME_ID_UNIQUE_ID: u16 = 3;
+    const NAME_ID_FULL_NAME: u16 = 4;
+    const NAME_ID_VERSION: u16 = 5;
+    const NAME_ID_POSTSCRIPT_NAME: u16 = 6;
+    const NAME_ID_TRADEMARK: u16 = 7;
+    const NAME_ID_MANUFACTURER: u16 = 8;
+    const NAME_ID_DESIGNER: u16 = 9;
+    const NAME_ID_DESCRIPTION: u16 = 10;
+    const NAME_ID_VENDOR_URL: u16 = 11;
+    const NAME_ID_DESIGNER_URL: u16 = 12;
+    const NAME_ID_LICENSE: u16 = 13;
+    const NAME_ID_LICENSE_URL: u16 = 14;
+    const NAME_ID_PREFERRED_FAMILY: u16 = 16;
+    const NAME_ID_PREFERRED_SUBFAMILY: u16 = 17;
+
+    metadata.copyright = get_name_string(&name_data, NAME_ID_COPYRIGHT);
+    metadata.font_family = get_name_string(&name_data, NAME_ID_FAMILY);
+    metadata.font_subfamily = get_name_string(&name_data, NAME_ID_SUBFAMILY);
+    metadata.full_name = get_name_string(&name_data, NAME_ID_FULL_NAME);
+    metadata.unique_id = get_name_string(&name_data, NAME_ID_UNIQUE_ID);
+    metadata.version = get_name_string(&name_data, NAME_ID_VERSION);
+    metadata.postscript_name = get_name_string(&name_data, NAME_ID_POSTSCRIPT_NAME);
+    metadata.trademark = get_name_string(&name_data, NAME_ID_TRADEMARK);
+    metadata.manufacturer = get_name_string(&name_data, NAME_ID_MANUFACTURER);
+    metadata.designer = get_name_string(&name_data, NAME_ID_DESIGNER);
+    metadata.id_description = get_name_string(&name_data, NAME_ID_DESCRIPTION);
+    metadata.designer_url = get_name_string(&name_data, NAME_ID_DESIGNER_URL);
+    metadata.manufacturer_url = get_name_string(&name_data, NAME_ID_VENDOR_URL);
+    metadata.license = get_name_string(&name_data, NAME_ID_LICENSE);
+    metadata.license_url = get_name_string(&name_data, NAME_ID_LICENSE_URL);
+    metadata.preferred_family = get_name_string(&name_data, NAME_ID_PREFERRED_FAMILY);
+    metadata.preferred_subfamily = get_name_string(&name_data, NAME_ID_PREFERRED_SUBFAMILY);
+    times.name += watch.lap();
+
+    // One font can support multiple patterns
+    let mut f_family = None;
+
+    let patterns = name_table
+        .name_records
+        .iter()
+        .filter_map(|name_record| {
+            let name_id = name_record.name_id;
+            if name_id == FONT_SPECIFIER_FAMILY_ID {
+                if let Ok(Some(family)) =
+                    fontcode_get_name(&name_data, FONT_SPECIFIER_FAMILY_ID)
+                {
+                    f_family = Some(family);
+                }
+                None
+            } else if name_id == FONT_SPECIFIER_NAME_ID {
+                let family = f_family.as_ref()?;
+                let name = fontcode_get_name(&name_data, FONT_SPECIFIER_NAME_ID).ok()??;
+                if name.to_bytes().is_empty() {
+                    None
+                } else {
+                    let mut name_str = String::from_utf8_lossy(name.to_bytes()).to_string();
+                    let mut family_str = String::from_utf8_lossy(family.as_bytes()).to_string();
+                    if name_str.starts_with('.') {
+                        name_str = name_str[1..].to_string();
+                    }
+                    if family_str.starts_with('.') {
+                        family_str = family_str[1..].to_string();
+                    }
+                    Some((
+                        FcPattern {
+                            name: Some(name_str),
+                            family: Some(family_str),
+                            bold: if is_bold {
+                                PatternMatch::True
+                            } else {
+                                PatternMatch::False
+                            },
+                            italic: if is_italic {
+                                PatternMatch::True
+                            } else {
+                                PatternMatch::False
+                            },
+                            oblique: if is_oblique {
+                                PatternMatch::True
+                            } else {
+                                PatternMatch::False
+                            },
+                            monospace: if is_monospace {
+                                PatternMatch::True
+                            } else {
+                                PatternMatch::False
+                            },
+                            condensed: if stretch <= FcStretch::Condensed {
+                                PatternMatch::True
+                            } else {
+                                PatternMatch::False
+                            },
+                            weight,
+                            stretch,
+                            unicode_ranges: unicode_ranges.clone(),
+                            metadata: metadata.clone(),
+                            render_config: FcFontRenderConfig::default(),
+                        },
+                        font_index,
+                    ))
+                }
+            } else {
+                None
+            }
+        })
+        .collect::<BTreeSet<_>>();
+
+    let results: Vec<ParsedFontFace> = patterns
+        .into_iter()
+        .map(|(pat, idx)| ParsedFontFace {
+            pattern: pat,
+            font_index: idx,
+        })
+        .collect();
+    times.patterns += watch.lap();
+    times.faces += 1;
+    Some(results)
 }
 
 // Remaining implementation for font scanning, parsing, etc.
@@ -3235,7 +3319,10 @@ pub(crate) fn FcParseFontTimed(
     result
 }
 
-/// The body of [`FcParseFontTimed`]. The file is mapped and unmapped inside it.
+/// The body of [`FcParseFontTimed`].
+///
+/// An `sfnt` file is read in the ranges the scan needs, or whole if it is small. Any other file (WOFF,
+/// WOFF2) is mapped and unmapped inside it, for the parser to unpack.
 #[cfg(all(feature = "std", feature = "parsing"))]
 #[allow(non_snake_case)]
 fn FcParseFontMapped(
@@ -3251,36 +3338,97 @@ fn FcParseFontMapped(
     // Try parsing the font file and see if the postscript name matches
     let file = File::open(filepath).ok()?;
 
+    #[cfg(any(unix, windows))]
+    let file = {
+        let sparse = sparse::SparseFile::open(file).ok()?;
+        times.open_map += watch.lap();
+        times.bytes += sparse.len();
+        if sparse.is_sfnt() {
+            return parse_sparse_file(filepath, &sparse, times);
+        }
+        sparse.into_file()
+    };
+
     #[cfg(all(not(target_family = "wasm"), feature = "std"))]
     let font_bytes = unsafe { MmapOptions::new().map(&file).ok()? };
 
     #[cfg(not(all(not(target_family = "wasm"), feature = "std")))]
     let font_bytes = std::fs::read(filepath).ok()?;
     times.open_map += watch.lap();
-    times.bytes += font_bytes.len() as u64;
+    #[cfg(not(any(unix, windows)))]
+    {
+        times.bytes += font_bytes.len() as u64;
+    }
 
     let faces = parse_font_faces(&font_bytes[..], times)?;
     watch = stats::Stopwatch::start();
-    let path_str = filepath.to_string_lossy().to_string();
     // Hash once per file using cheap sampled hash to avoid full file page-fault.
     let bytes_hash = crate::utils::content_dedup_hash_u64(&font_bytes[..]);
     times.hash += watch.lap();
+    Some(font_paths(filepath, faces, bytes_hash))
+}
 
-    Some(
-        faces
-            .into_iter()
-            .map(|face| {
-                (
-                    face.pattern,
-                    FcFontPath {
-                        path: path_str.clone(),
-                        font_index: face.font_index,
-                        bytes_hash,
-                    },
-                )
-            })
-            .collect(),
-    )
+/// Returns the patterns of the faces of the file at `filepath`, each with the path it was read from.
+#[cfg(all(feature = "std", feature = "parsing"))]
+fn font_paths(
+    filepath: &PathBuf,
+    faces: Vec<ParsedFontFace>,
+    bytes_hash: u64,
+) -> Vec<(FcPattern, FcFontPath)> {
+    let path_str = filepath.to_string_lossy().to_string();
+    faces
+        .into_iter()
+        .map(|face| {
+            (
+                face.pattern,
+                FcFontPath {
+                    path: path_str.clone(),
+                    font_index: face.font_index,
+                    bytes_hash,
+                },
+            )
+        })
+        .collect()
+}
+
+/// Largest file size in bytes that is read whole, in one request. Larger files are read table by table.
+#[cfg(all(feature = "std", feature = "parsing", any(unix, windows)))]
+const READ_WHOLE_BYTES: u64 = 256 * 1024;
+
+/// Returns the patterns of an `sfnt` file read through `sparse`, reading only the tables a scan needs of each face.
+#[cfg(all(feature = "std", feature = "parsing", any(unix, windows)))]
+fn parse_sparse_file(
+    filepath: &PathBuf,
+    sparse: &sparse::SparseFile,
+    times: &mut stats::ParseTimes,
+) -> Option<Vec<(FcPattern, FcFontPath)>> {
+    let len = usize::try_from(sparse.len()).ok()?;
+    let (faces, bytes_hash) = if sparse.len() <= READ_WHOLE_BYTES {
+        let read = stats::Stopwatch::start();
+        let bytes = sparse.whole().ok()?;
+        times.open_map += read.ns();
+        let faces = parse_font_faces(&bytes, times)?;
+        let hash = stats::Stopwatch::start();
+        let bytes_hash = crate::utils::content_dedup_hash_u64(&bytes);
+        times.hash += hash.ns();
+        (faces, bytes_hash)
+    } else {
+        let mut faces = Vec::new();
+        for (index, offset) in sparse.face_offsets()?.into_iter().enumerate() {
+            let directory = stats::Stopwatch::start();
+            let face = sparse.face(offset)?;
+            times.preamble += directory.ns();
+            faces.extend(parse_face(&face, index, times)?);
+        }
+        let hash = stats::Stopwatch::start();
+        let head_len = len.min(utils::CONTENT_DEDUP_SAMPLE_BYTES);
+        let tail_len = (len - head_len).min(utils::CONTENT_DEDUP_SAMPLE_BYTES);
+        let tail = sparse.tail(tail_len).ok()?;
+        let bytes_hash = crate::utils::content_dedup_hash_parts(len, sparse.head().get(..head_len)?, &tail);
+        times.hash += hash.ns();
+        (faces, bytes_hash)
+    };
+    Some(font_paths(filepath, faces, bytes_hash))
 }
 
 /// Coverage info returned by a fast-probe parse.
@@ -3609,18 +3757,13 @@ fn find_best_cmap_subtable<'a>(
 
 /// Exact coverage of a font face: every codepoint its best Unicode cmap.
 #[cfg(all(feature = "std", feature = "parsing"))]
-fn cmap_coverage(provider: &impl FontTableProvider) -> Option<Vec<UnicodeRange>> {
+fn cmap_coverage(provider: &impl FaceTables) -> Option<Vec<UnicodeRange>> {
     use allsorts::binary::read::ReadScope;
-    use allsorts::tables::cmap::{Cmap, CmapSubtable};
+    use allsorts::tables::cmap::CmapSubtable;
 
-    let cmap_data = provider.table_data(tag::CMAP).ok()??;
-    let cmap = ReadScope::new(&cmap_data).read::<Cmap<'_>>().ok()?;
-    let record = find_best_cmap_subtable(&cmap)?;
-    let subtable = ReadScope::new(&cmap_data)
-        .offset(record.offset as usize)
-        .read::<CmapSubtable<'_>>()
-        .ok()?;
-    coverage_from_subtable(&subtable, &cmap_data, record.offset as usize)
+    let data = provider.cmap_best_subtable()?;
+    let subtable = ReadScope::new(&data).read::<CmapSubtable<'_>>().ok()?;
+    coverage_from_subtable(&subtable, &data, 0)
 }
 
 /// See [`cmap_coverage`].

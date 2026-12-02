@@ -11,14 +11,21 @@ pub fn content_dedup_hash_u64(bytes: &[u8]) -> u64 {
     let len = bytes.len();
     let head_len = len.min(CONTENT_DEDUP_SAMPLE_BYTES);
     let tail_len = (len - head_len).min(CONTENT_DEDUP_SAMPLE_BYTES);
-    let tail_start = len - tail_len;
+    content_dedup_hash_parts(len, &bytes[..head_len], &bytes[len - tail_len..])
+}
+
+/// Computes [`content_dedup_hash_u64`] of a file of `len` bytes from its samples, for a caller that read only those.
+///
+/// - `head` is the first `min(len, 4096)` bytes of the file.
+/// - `tail` is the last `min(len - head.len(), 4096)` bytes of the file.
+pub fn content_dedup_hash_parts(len: usize, head: &[u8], tail: &[u8]) -> u64 {
     // Mix size first so two equal head+tail samples with different
     // lengths produce different hashes.
     let mut seed_buf = [0u8; 8];
     seed_buf.copy_from_slice(&(len as u64).to_le_bytes());
     let seed = content_hash_u64(&seed_buf);
-    let head = content_hash_u64(&bytes[..head_len]);
-    let tail = content_hash_u64(&bytes[tail_start..tail_start + tail_len]);
+    let head = content_hash_u64(head);
+    let tail = content_hash_u64(tail);
     // Combine — wrapping_mul + xor avalanches the three sub-hashes
     // reasonably without needing a separate mixing function.
     const K: u64 = 0x9E3779B97F4A7C15;
