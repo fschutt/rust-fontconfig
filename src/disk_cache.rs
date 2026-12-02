@@ -24,7 +24,7 @@ pub struct FontManifest {
 
 impl FontManifest {
     /// Cache format version. Bump on breaking changes.
-    pub const CURRENT_VERSION: u32 = 3;
+    pub const CURRENT_VERSION: u32 = 4;
 }
 
 /// A single cached font file entry.
@@ -48,6 +48,46 @@ pub struct FontIndexEntry {
     pub pattern: FcPattern,
     /// Zero-based index of this face within the font file (0 for single-face files)
     pub font_index: usize,
+    /// The position in the file's `font_indices` of an earlier face that covers exactly the same characters, when there is
+    /// one: `pattern.unicode_ranges` is empty then and the coverage is that face's. The faces of a collection often share
+    /// their `cmap` (28 faces and four tables in a collection of Chinese fonts), and the coverage of a CJK font is thousands of
+    /// ranges: written once for each table, the manifest of the system fonts of an iPhone is a quarter of its size.
+    pub ranges_of: Option<usize>,
+}
+
+/// Replaces the coverage of every face of `faces` that is the coverage of an earlier face by a reference to that face.
+fn share_coverage(faces: &mut [FontIndexEntry]) {
+    // The positions of the faces whose coverage is written out.
+    let mut written: Vec<usize> = Vec::new();
+    for at in 0..faces.len() {
+        if faces[at].pattern.unicode_ranges.is_empty() {
+            continue;
+        }
+        let same = written
+            .iter()
+            .copied()
+            .find(|&first| faces[first].pattern.unicode_ranges == faces[at].pattern.unicode_ranges);
+        match same {
+            Some(first) => {
+                faces[at].ranges_of = Some(first);
+                faces[at].pattern.unicode_ranges = Vec::new();
+            }
+            None => written.push(at),
+        }
+    }
+}
+
+/// The inverse of [`share_coverage`]: the faces that refer to an earlier face take its coverage. A reference to a face that does
+/// not come before it (a damaged manifest) is left empty.
+fn expand_coverage(faces: &mut [FontIndexEntry]) {
+    for at in 0..faces.len() {
+        if let Some(first) = faces[at].ranges_of {
+            if first < at {
+                let ranges = faces[first].pattern.unicode_ranges.clone();
+                faces[at].pattern.unicode_ranges = ranges;
+            }
+        }
+    }
 }
 
 impl FcFontRegistry {
@@ -89,7 +129,9 @@ impl FcFontRegistry {
             processed.insert(pb.clone());
             completed.insert(pb);
             let bytes_hash = entry.bytes_hash;
-            for idx_entry in entry.font_indices {
+            let mut faces = entry.font_indices;
+            expand_coverage(&mut faces);
+            for idx_entry in faces {
                 state.insert_disk_font(
                     idx_entry.pattern,
                     FontId::new(),
@@ -160,8 +202,12 @@ impl FcFontRegistry {
                     .push(FontIndexEntry {
                         pattern: pattern.clone(),
                         font_index: font_path.font_index,
+                        ranges_of: None,
                     });
             });
+        for entry in entries.values_mut() {
+            share_coverage(&mut entry.font_indices);
+        }
 
         let manifest = FontManifest {
             version: FontManifest::CURRENT_VERSION,
@@ -253,3 +299,7 @@ pub fn get_cache_base_dir() -> Option<PathBuf> {
 pub fn get_cache_base_dir() -> Option<PathBuf> {
     None
 }
+
+#[cfg(test)]
+#[path = "disk_cache_test.rs"]
+mod disk_cache_test;
