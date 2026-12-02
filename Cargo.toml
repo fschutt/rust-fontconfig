@@ -59,6 +59,10 @@ name = "registry"
 required-features = ["async-registry"]
 
 [[example]]
+name = "scan_profile"
+required-features = ["async-registry", "cache"]
+
+[[example]]
 name = "getfont"
 required-features = ["parsing"]
 
