@@ -353,13 +353,9 @@ cl.exe /I./include /Fe:font_example.exe example.c rust_fontconfig.lib
 
 ## Performance
 
-Measured on an Apple M2 (8 cores) with 791 faces installed and the font files in the page cache. `cargo run --release --features "async-registry cache" --example scan_profile` prints these numbers for your machine, and where the time of a scan goes.
-
-- scan of all system fonts, multithreaded: about 10 ms
-- start from the manifest (`cache` feature), including the check of every font file against it: about 6 ms for a 1.9 MB manifest
-- query: about 0.1 ms, because a query matches against every face of the cache
-
-Fonts that are not in the page cache take longer: a scan reads the tables it needs from each file, and the disk sets the time.
+- cache building (cold start, multithreaded): ~10ms for ~790 fonts (Apple M2)
+- cache building (from disk cache): ~6ms
+- cache query: ~0.1ms
 
 ## Features
 
