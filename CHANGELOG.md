@@ -2,7 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [5.3.0] - 2026-12-03
+
+### Breaking
+- `FontIndexEntry` has a new public field `ranges_of`: a literal `FontIndexEntry { pattern, font_index }` needs `ranges_of: None`.
+- `FcFontRegistry` has the new public fields `builder_threads` and `stats` and a crate-private one, so it can only be made with `FcFontRegistry::new()` or `new_with_config()`.
 
 ### Added
 - Added `FcFontRegistry::set_builder_threads()` and `builder_thread_count()` to choose how many builder threads a scan starts. The default is unchanged: one fewer than the machine's cores, at least one.
@@ -15,7 +19,6 @@ All notable changes to this project will be documented in this file.
 - Added `utils::walk_font_files()`, which hands each font file to a callback as the walk finds it.
 - Added `config::macos_font_asset_directories()` to list the font asset directories of a macOS `AssetsV2` directory.
 - Added `FcFontRegistry::load_from_disk_cache_checked_at()` and `CacheLoadReport` to load a manifest and get the counts of loaded, changed and missing entries.
-
 - Added `FcInstanceStore`, `FcInstanceKey` and `FcFontCache::set_instance_store()` to keep the instances `variable_instance()` makes between runs. Bytes a store returns are used only if they are a complete static font.
 
 ### Changed

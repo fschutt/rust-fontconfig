@@ -10,7 +10,7 @@ Pure-Rust font discovery and font fallback library without system dependencies. 
 
 ```toml
 [dependencies]
-rust-fontconfig = { version = "5.2", features = ["parsing"] }
+rust-fontconfig = { version = "5.3", features = ["parsing"] }
 ```
 
 The default build (`std` only) discovers system fonts via filename heuristics. Enable `parsing` to inspect actual font tables with `allsorts` for accurate family names, weights, Unicode coverage, and `.woff`/`.woff2`/`.ttc`/`.otf`/`.ttf` support.
