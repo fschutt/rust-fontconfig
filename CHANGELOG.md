@@ -5,33 +5,34 @@ All notable changes to this project will be documented in this file.
 ## [5.3.0] - 2026-12-03
 
 ### Breaking
-- `FontIndexEntry` has a new public field `ranges_of`: a literal `FontIndexEntry { pattern, font_index }` needs `ranges_of: None`.
-- `FcFontRegistry` has the new public fields `builder_threads` and `stats` and a crate-private one, so it can only be made with `FcFontRegistry::new()` or `new_with_config()`.
+- `FontIndexEntry` has the new public field `ranges_of`. A literal `FontIndexEntry { pattern, font_index }` needs `ranges_of: None`.
+- `FcFontRegistry` has the new public fields `builder_threads` and `stats`, and one crate-private field. Make it with `FcFontRegistry::new()` or `new_with_config()`.
 
 ### Added
-- Added `FcFontRegistry::set_builder_threads()` and `builder_thread_count()` to choose how many builder threads a scan starts. The default is unchanged: one fewer than the machine's cores, at least one.
-- Added `FcFontRegistry::scan_stats()` and `FcScanStats` to report where a scan spends its time: the scout's walk, the builders' phases per face, their waits and the manifest's read, decode and write. `registry.stats.set_record_files(true)` and `take_file_timings()` keep the build time of every file.
-- Added the `scan_profile` example, which scans the fonts of this machine and prints the scan statistics.
+- Added `FcFontRegistry::set_builder_threads()` and `builder_thread_count()` to choose how many builder threads a scan starts. The default is unchanged: one fewer than the cores, at least one.
+- Added `FcFontRegistry::scan_stats()` and `FcScanStats`, which report where a scan spends its time. They cover the scout's walk, the builders' phases and waits, and the manifest's read, decode and write.
+- Added `registry.stats.set_record_files(true)` and `take_file_timings()` to keep the build time of every file.
+- Added the `scan_profile` example. It scans the fonts of this machine and prints the scan statistics.
 - Added `utils::content_dedup_hash_parts()` to compute `content_dedup_hash_u64()` from the head and tail samples of a file.
-- Added the `scan_digest` example, which prints a digest of the patterns a scan finds.
-- Added `FcParseFontFile()` to parse a font file by its path, reading it the way a scan does.
-- Added `FcScanStats::first_claim` for the time the first builder began to parse a file.
-- Added `utils::walk_font_files()`, which hands each font file to a callback as the walk finds it.
+- Added the `scan_digest` example. It prints a digest of the patterns a scan finds.
+- Added `FcParseFontFile()` to parse a font file by its path. It reads the file the way a scan does.
+- Added `FcScanStats::first_claim`, the time the first builder began to parse a file.
+- Added `utils::walk_font_files()`. It hands each font file to a callback as the walk finds it.
 - Added `config::macos_font_asset_directories()` to list the font asset directories of a macOS `AssetsV2` directory.
-- Added `FcFontRegistry::load_from_disk_cache_checked_at()` and `CacheLoadReport` to load a manifest and get the counts of loaded, changed and missing entries.
-- Added `FcInstanceStore`, `FcInstanceKey` and `FcFontCache::set_instance_store()` to keep the instances `variable_instance()` makes between runs. Bytes a store returns are used only if they are a complete static font.
+- Added `FcFontRegistry::load_from_disk_cache_checked_at()` and `CacheLoadReport`. They load a manifest and return the counts of loaded, changed and missing entries.
+- Added `FcInstanceStore`, `FcInstanceKey` and `FcFontCache::set_instance_store()` to keep the instances of `variable_instance()` between runs. A store's bytes are used only if they are a complete static font.
 
 ### Changed
-- A scan reads only the tables it needs of an `sfnt` file (the table directories, `head`, `OS/2`, the start of `post`, `name` and the best `cmap` subtable) with positioned reads, and reads a file of up to 256 KB whole. WOFF and WOFF2 files are still mapped.
-- Loading a manifest moves its patterns into the cache instead of cloning them, and normalizing a list of unicode ranges that is already sorted and disjoint skips the sort and the copy.
-- The scout's walk takes an entry's type from its directory listing instead of one `stat` per entry.
-- A scan works out the `cmap` coverage once for each table of a font file, so the faces of a file that share a table share its coverage.
-- The manifest format is version 4 (`FontManifest::CURRENT_VERSION`). The faces of a file that cover the same characters share one coverage through the new public field `FontIndexEntry::ranges_of`, and a version 3 manifest is scanned again once.
+- A scan reads only the tables it needs of an `sfnt` file, with positioned reads. These are the table directories, `head`, `OS/2`, the start of `post`, `name` and the best `cmap` subtable. A file of up to 256 KB is read whole, and WOFF and WOFF2 files are still mapped.
+- Loading a manifest moves its patterns into the cache instead of cloning them. A list of unicode ranges that is already sorted and disjoint skips the sort and the copy.
+- The scout takes an entry's type from its directory listing, not from one `stat` per entry.
+- A scan works out the `cmap` coverage once per table of a font file. Faces that share a table share its coverage.
+- The manifest format is version 4 (`FontManifest::CURRENT_VERSION`). Faces of a file that cover the same characters share one coverage through the public field `FontIndexEntry::ranges_of`. A version 3 manifest is scanned again once.
 
 ### Fixed
-- Fixed the builders of a scan starting only after the scout had listed every directory. The scout now hands the files to the builders in batches of 32 as its walk goes on, and each batch wakes them.
-- Fixed the scan on macOS walking all of `/System/Library/AssetsV2`, which holds no fonts outside its `com_apple_MobileAsset_Font*` directories. `config::font_directories()` and `FcFontCache::build()` now use only those directories of `AssetsV2`.
-- Fixed `FcFontRegistry::load_from_disk_cache_at` loading manifest entries whose font file changed or is missing. Such entries are left to the scan, `cache_loaded` is set only if none was stale, and the function returns `None` otherwise.
+- Fixed the builders starting only after the scout had listed every directory. The scout now hands files to the builders in batches of 32 as its walk goes on, and each batch wakes them.
+- Fixed the scan on macOS walking all of `/System/Library/AssetsV2`. Only its `com_apple_MobileAsset_Font*` directories hold fonts, and `config::font_directories()` and `FcFontCache::build()` now use only those.
+- Fixed `FcFontRegistry::load_from_disk_cache_at` loading manifest entries whose font file changed or is missing. Such entries are left to the scan. `cache_loaded` is set only if no entry was stale, and the function otherwise returns `None`.
 
 ## [5.2.0] - 2026-11-23
 
