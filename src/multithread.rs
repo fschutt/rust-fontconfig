@@ -151,6 +151,12 @@ impl FcFontRegistry {
     /// Builder thread loop: pops jobs from the priority queue, parses fonts,
     /// and inserts results into the registry.
     pub(crate) fn builder_thread(registry: std::sync::Weak<FcFontRegistry>) {
+        if registry
+            .upgrade()
+            .is_some_and(|registry| registry.builder_low_priority.load(Ordering::Acquire))
+        {
+            crate::priority::lower_current_thread();
+        }
         while let Some(registry) = registry.upgrade() {
             if !Self::enter_step(&registry) {
                 registry.leave_step();

@@ -18,6 +18,9 @@
 //! - `--repeat N`: scans per thread count, default 1. Only the first scan of a process sees cold files.
 //! - `--top N`: number of slowest files to list, default 12.
 //! - `--manifest PATH`: where the manifest is written and read back, default a file in the temp directory.
+//! - `--low-priority`: the builder threads lower their scheduling priority (`set_builder_low_priority`).
+//! - `--main-load MS`: the main thread computes for MS milliseconds while each scan runs and reports how long that took.
+//!   This is what a scan costs the thread of the app's first frame.
 
 use std::{
     collections::BTreeMap,
@@ -37,6 +40,8 @@ struct Options {
     repeat: usize,
     top: usize,
     manifest: PathBuf,
+    low_priority: bool,
+    main_load: u64,
 }
 
 fn options() -> Options {
@@ -45,6 +50,8 @@ fn options() -> Options {
         dirs: Vec::new(),
         repeat: 1,
         top: 12,
+        low_priority: false,
+        main_load: 0,
         manifest: std::env::temp_dir().join(format!("scan-profile-{}.bin", std::process::id())),
     };
     let mut args = std::env::args().skip(1);
@@ -56,6 +63,8 @@ fn options() -> Options {
             "--repeat" => o.repeat = value().parse().expect("a number"),
             "--top" => o.top = value().parse().expect("a number"),
             "--manifest" => o.manifest = PathBuf::from(value()),
+            "--low-priority" => o.low_priority = true,
+            "--main-load" => o.main_load = value().parse().expect("a number of milliseconds"),
             other => panic!("unknown option {other}"),
         }
     }
@@ -86,6 +95,29 @@ fn wait_for_build(registry: &FcFontRegistry, begun: Instant) -> Duration {
         std::thread::sleep(Duration::from_micros(500));
     }
     begun.elapsed()
+}
+
+/// Computation for the main thread to do while a scan runs.
+fn spin(iterations: u64) -> u64 {
+    let mut x = 0x9E37_79B9_7F4A_7C15u64;
+    for i in 0..iterations {
+        x = x.rotate_left(5) ^ i.wrapping_mul(0x0100_0000_01B3);
+    }
+    std::hint::black_box(x)
+}
+
+/// Returns the iterations of [`spin`] that take a millisecond on this machine while nothing else runs.
+fn iterations_per_ms() -> u64 {
+    let n = 2_000_000u64;
+    let best = (0..5)
+        .map(|_| {
+            let begun = Instant::now();
+            spin(n);
+            begun.elapsed()
+        })
+        .min()
+        .expect("five runs");
+    ((n as f64 / ms(best)) as u64).max(1)
 }
 
 fn bucket(bytes: u64) -> &'static str {
@@ -149,14 +181,23 @@ fn main() {
         if o.dirs.is_empty() { "the system's".to_string() } else { format!("{:?}", o.dirs) }
     );
 
+    let per_ms = if o.main_load > 0 { iterations_per_ms() } else { 0 };
     for &threads in &o.threads {
         for round in 0..o.repeat {
             let registry = registry(&o);
             registry.stats.set_record_files(true);
             registry.set_builder_threads(threads);
+            registry.set_builder_low_priority(o.low_priority);
             let used = registry.builder_thread_count();
             let begun = Instant::now();
             registry.spawn_scout_and_builders();
+            let work = (o.main_load > 0).then(|| {
+                let started = Instant::now();
+                for _ in 0..o.main_load {
+                    spin(per_ms);
+                }
+                started.elapsed()
+            });
             let wall = wait_for_build(&registry, begun);
             let stats = registry.scan_stats();
             println!();
@@ -168,6 +209,15 @@ fn main() {
                 registry.cache.list().len()
             );
             print!("{stats}");
+            if let Some(took) = work {
+                println!(
+                    "  main thread: {} ms of computation took {:.1} ms while the scan ran ({:.2}x){}",
+                    o.main_load,
+                    ms(took),
+                    ms(took) / o.main_load as f64,
+                    if o.low_priority { ", builders at a lower priority" } else { "" }
+                );
+            }
             let busy = stats.builders_busy();
             println!(
                 "  builders: busy {:.1} ms over {:.1} ms of wall = {:.2} cores used of {used}; scout {:.1} ms of the wall",

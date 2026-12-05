@@ -120,6 +120,8 @@ pub mod disk_cache;
 #[cfg(feature = "async-registry")]
 pub mod multithread;
 #[cfg(feature = "async-registry")]
+mod priority;
+#[cfg(feature = "async-registry")]
 pub mod registry;
 #[cfg(feature = "async-registry")]
 pub mod scoring;

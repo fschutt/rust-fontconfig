@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+- Added `FcFontRegistry::set_builder_low_priority()` to run the builder threads of a scan at a lower scheduling priority than the app's own threads. The default is unchanged.
+- Added the options `--low-priority` and `--main-load` to the `scan_profile` example. They show what a scan costs the main thread.
+
 ## [5.3.0] - 2026-12-03
 
 ### Breaking
