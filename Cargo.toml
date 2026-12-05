@@ -10,9 +10,15 @@ keywords = ["fontconfig", "font-loader", "font", "system-fonts"]
 categories = ["gui"]
 readme = "README.md"
 
+# An rlib only. Cargo builds every crate type that a dependency lists, so the static and the shared
+# library were built for every crate that depends on rust-fontconfig, and the dependents waited for
+# them. The C API is built by ffi/ (the crate rust-fontconfig-ffi).
 [lib]
 name = "rust_fontconfig"
-crate-type = ["rlib", "staticlib", "cdylib"]
+crate-type = ["rlib"]
+
+[workspace]
+members = ["ffi"]
 
 [dependencies]
 allsorts = { package = "allsorts-azul", version = "0.17.4", default-features = false, features = ["flate2_rust"], optional = true }

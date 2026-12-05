@@ -112,15 +112,15 @@ jobs:
 
     - name: Build Rust library (MSVC)
       if: matrix.compiler == 'msvc'
-      run: cargo build --release --features ffi
+      run: cargo build --release -p rust-fontconfig-ffi
 
     - name: Build Rust library (GCC/Unix)
       if: matrix.compiler == 'gcc' && matrix.os != 'windows-latest'
-      run: cargo build --release --features ffi
+      run: cargo build --release -p rust-fontconfig-ffi
 
     - name: Build Rust library (GCC/Windows)
       if: matrix.compiler == 'gcc' && matrix.os == 'windows-latest'
-      run: cargo build --release --features ffi --target x86_64-pc-windows-gnu
+      run: cargo build --release -p rust-fontconfig-ffi --target x86_64-pc-windows-gnu
 
     - name: Create include directory
       run: mkdir -p include

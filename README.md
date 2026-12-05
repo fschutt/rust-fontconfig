@@ -23,7 +23,7 @@ The default build (`std` only) discovers system fonts via filename heuristics. E
 - `cache`: Persists the parsed font cache to disk (serde + bincode).
 - `async-registry`: Background and incremental font discovery via `FcFontRegistry`. Implies `parsing`.
 - `desktop-detect`: Detects desktop font preferences on Linux (XDG Portal, GNOME, KDE).
-- `ffi`: C API bindings. Implies `parsing` and `async-registry`.
+- `ffi`: C API bindings. Implies `parsing` and `async-registry`. The crate in `ffi/` turns it on and builds the C libraries.
 
 > **WASM:** `wasm32-*` targets build out of the box - `mmapio` and `rayon` are
 > excluded automatically via `cfg`. Build with `--features parsing`.
@@ -267,8 +267,8 @@ Alternatively, you can build the library from source:
 git clone https://github.com/fschutt/rust-fontconfig.git
 cd rust-fontconfig
 
-# Build with FFI support
-cargo build --release --features ffi
+# Build the C libraries (the crate in ffi/)
+cargo build --release -p rust-fontconfig-ffi
 
 # The generated libraries will be in target/release
 ```

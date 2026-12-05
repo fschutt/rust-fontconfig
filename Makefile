@@ -1,7 +1,7 @@
 CC = gcc
 CFLAGS = -Wall -Werror -g
 LDFLAGS = -L. -lrust_fontconfig
-RUST_FLAGS = --release --features ffi
+RUST_FLAGS = --release -p rust-fontconfig-ffi
 INCLUDE_DIR = include
 LIB_NAME = rust_fontconfig
 
