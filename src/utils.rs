@@ -97,17 +97,23 @@ pub fn collect_font_files(root: &std::path::Path) -> alloc::vec::Vec<std::path::
 /// Like [`collect_font_files`], but hands each file to `found` as the walk meets it.
 ///
 /// This lets the files of a big tree be processed while the rest of it is still being listed.
+///
+/// A directory is entered once. Its identity is its canonical path. A directory that is not a symbolic link
+/// has the canonical path of its parent plus its own name, which needs no system call. Only the root and
+/// the symbolic links are resolved with `canonicalize`.
 #[cfg(feature = "std")]
 pub fn walk_font_files(root: &std::path::Path, found: &mut dyn FnMut(std::path::PathBuf)) {
     use std::collections::{BTreeSet, VecDeque};
+    use std::path::PathBuf;
     const MAX_DEPTH: usize = 32;
 
-    let mut visited: BTreeSet<std::path::PathBuf> = BTreeSet::new();
-    let mut queue: VecDeque<(std::path::PathBuf, usize)> = VecDeque::new();
-    queue.push_back((root.to_path_buf(), 0));
-    while let Some((dir, depth)) = queue.pop_front() {
-        let identity = std::fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
-        if !visited.insert(identity) {
+    let mut visited: BTreeSet<PathBuf> = BTreeSet::new();
+    // Each entry: the directory, its canonical path and its depth.
+    let mut queue: VecDeque<(PathBuf, PathBuf, usize)> = VecDeque::new();
+    let root_identity = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    queue.push_back((root.to_path_buf(), root_identity, 0));
+    while let Some((dir, identity, depth)) = queue.pop_front() {
+        if !visited.insert(identity.clone()) {
             continue;
         }
         let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -117,14 +123,19 @@ pub fn walk_font_files(root: &std::path::Path, found: &mut dyn FnMut(std::path::
             let path = entry.path();
             // The entry's type comes with the directory listing, which needs no extra system call or inode read.
             // Only a symbolic link is followed to see what it points to.
-            let is_dir = match entry.file_type() {
-                Ok(kind) if kind.is_symlink() => path.is_dir(),
-                Ok(kind) => kind.is_dir(),
-                Err(_) => path.is_dir(),
+            let (is_dir, is_link) = match entry.file_type() {
+                Ok(kind) if kind.is_symlink() => (path.is_dir(), true),
+                Ok(kind) => (kind.is_dir(), false),
+                Err(_) => (path.is_dir(), true),
             };
             if is_dir {
                 if depth < MAX_DEPTH {
-                    queue.push_back((path, depth + 1));
+                    let child_identity = if is_link {
+                        std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone())
+                    } else {
+                        identity.join(entry.file_name())
+                    };
+                    queue.push_back((path, child_identity, depth + 1));
                 }
             } else if is_font_file(&path) {
                 found(path);
