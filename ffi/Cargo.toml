@@ -1,0 +1,20 @@
+[package]
+name = "rust-fontconfig-ffi"
+version = "0.0.0"
+authors = ["Felix Schütt <felix.schuett@maps4print.com>"]
+edition = "2021"
+license = "MIT"
+description = "The C API of rust-fontconfig as a static and a shared library"
+repository = "https://github.com/fschutt/rust-fontconfig"
+publish = false
+
+# The libraries are built here and not in rust-fontconfig. Cargo builds every crate type that a
+# dependency lists, so the staticlib and the cdylib of rust-fontconfig were built and linked for
+# every crate that depends on it. The library keeps its name: librust_fontconfig.a, .so, .dylib,
+# and rust_fontconfig.dll with its import library on Windows.
+[lib]
+name = "rust_fontconfig"
+crate-type = ["staticlib", "cdylib"]
+
+[dependencies]
+rust-fontconfig = { path = "..", features = ["ffi"] }
