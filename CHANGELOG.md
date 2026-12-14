@@ -5,6 +5,8 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Changed
+- The crate lists only the crate type `rlib`. It listed `staticlib` and `cdylib` too, and cargo built both for every crate that depends on rust-fontconfig.
+- The C libraries come from the new crate `rust-fontconfig-ffi` in `ffi/`. Build them with `cargo build --release -p rust-fontconfig-ffi`. The file names, the header and the functions are the same. `cargo build --features ffi` no longer makes them.
 - The walk of a font directory calls `canonicalize` only for the root and for symbolic links. A walk of a big tree takes about 40% less time.
 
 ## [5.3.0] - 2026-12-03
