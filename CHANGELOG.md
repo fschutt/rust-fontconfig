@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [5.3.1] - 2026-12-14
 
 ### Changed
 - The crate lists only the crate type `rlib`. It listed `staticlib` and `cdylib` too, and cargo built both for every crate that depends on rust-fontconfig.
