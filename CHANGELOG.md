@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+- Added `FcFontCache::build_from_dirs()` to build a cache from the font files below the given directories.
+
+### Fixed
+- `FcFontCache::build()` scans the default font directories when no `fonts.conf` gives a font directory. The user font directories of macOS, Linux and Windows use the home folder of the account when `HOME` or `USERPROFILE` is missing, and Windows reads `LOCALAPPDATA` first.
+- Cantarell is no longer listed as a Linux monospace family.
+
 ## [5.3.1] - 2026-12-14
 
 ### Changed

@@ -2,7 +2,7 @@
 mod tests {
     use crate::config::*;
     use crate::OperatingSystem;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     /// Verifies that generic CSS font families like "sans-serif" are correctly parsed,
     /// including case-insensitive checks.
@@ -252,5 +252,86 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(names, vec!["com_apple_MobileAsset_Font7", "com_apple_MobileAsset_Font8"]);
         assert!(macos_font_asset_directories(&root.join("absent")).is_empty(), "a directory that is not there");
+    }
+
+    fn paths(dirs: Vec<PathBuf>) -> Vec<String> {
+        dirs.iter().map(|dir| dir.to_string_lossy().into_owned()).collect()
+    }
+
+    /// The home folder is the value of the environment when it is set and not empty, else the one of the account.
+    #[test]
+    fn the_home_folder_falls_back_to_the_account() {
+        let account = || Some(PathBuf::from("/home/account"));
+        assert_eq!(home_folder(Some("/home/env"), account()), Some(PathBuf::from("/home/env")), "set");
+        assert_eq!(home_folder(Some(""), account()), account(), "empty");
+        assert_eq!(home_folder(None, account()), account(), "unset");
+        assert_eq!(home_folder(None, None), None, "both missing");
+        assert_eq!(home_folder(Some(""), Some(PathBuf::new())), None, "both empty");
+    }
+
+    /// The directories of a Linux: the usual ones, the ones below the home folder, and `fonts/` below each absolute
+    /// entry of `XDG_DATA_DIRS` (`/usr/local/share:/usr/share` when it is unset or empty).
+    #[test]
+    fn the_linux_directories_follow_the_home_folder_and_the_xdg_data_dirs() {
+        let home = Some(Path::new("/home/a"));
+        assert_eq!(
+            paths(linux_font_directories(home, Some("/opt/share:relative:/usr/share:"))),
+            ["/usr/share/fonts", "/usr/local/share/fonts", "/home/a/.fonts", "/home/a/.local/share/fonts", "/opt/share/fonts"]
+        );
+        assert_eq!(
+            paths(linux_font_directories(None, Some("/opt/share/:/usr/local/share"))),
+            ["/usr/share/fonts", "/usr/local/share/fonts", "/opt/share/fonts"],
+            "a trailing slash and an entry that is listed already"
+        );
+        let usual = ["/usr/share/fonts", "/usr/local/share/fonts"];
+        assert_eq!(paths(linux_font_directories(None, None)), usual, "no home folder, no XDG_DATA_DIRS");
+        assert_eq!(paths(linux_font_directories(None, Some(""))), usual, "an empty XDG_DATA_DIRS is the default");
+        assert_eq!(
+            paths(linux_font_directories(home, None)),
+            ["/usr/share/fonts", "/usr/local/share/fonts", "/home/a/.fonts", "/home/a/.local/share/fonts"],
+            "the home folder alone"
+        );
+    }
+
+    /// The directories of a macOS: the system ones, the font assets, and `Library/Fonts` of the home folder when there is one.
+    #[test]
+    fn the_macos_directories_keep_the_system_ones_without_a_home_folder() {
+        let assets = || vec![PathBuf::from("/System/Library/AssetsV2/com_apple_MobileAsset_Font7")];
+        assert_eq!(
+            paths(macos_font_directories(assets(), Some(Path::new("/Users/a")))),
+            ["/System/Library/Fonts", "/Library/Fonts", "/System/Library/AssetsV2/com_apple_MobileAsset_Font7", "/Users/a/Library/Fonts"]
+        );
+        assert_eq!(
+            paths(macos_font_directories(assets(), None)),
+            ["/System/Library/Fonts", "/Library/Fonts", "/System/Library/AssetsV2/com_apple_MobileAsset_Font7"],
+            "no home folder"
+        );
+    }
+
+    /// The directories of a Windows: `Fonts` of the system root, and the font folder of the user from `LOCALAPPDATA`
+    /// first, else from the home folder.
+    #[test]
+    fn the_windows_directories_read_the_local_app_data_before_the_home_folder() {
+        let home = Some(Path::new("C:\\Users\\a"));
+        assert_eq!(
+            paths(windows_font_directories(Some("D:\\Win"), Some("E:\\Win"), Some("C:\\Users\\a\\Local"), home)),
+            ["D:\\Win\\Fonts", "C:\\Users\\a\\Local\\Microsoft\\Windows\\Fonts"],
+            "SystemRoot and LOCALAPPDATA win"
+        );
+        assert_eq!(
+            paths(windows_font_directories(None, Some("E:\\Win"), None, home)),
+            ["E:\\Win\\Fonts", "C:\\Users\\a\\AppData\\Local\\Microsoft\\Windows\\Fonts"],
+            "WINDIR, and the home folder without LOCALAPPDATA"
+        );
+        assert_eq!(
+            paths(windows_font_directories(Some(""), Some(""), Some(""), home)),
+            ["C:\\Windows\\Fonts", "C:\\Users\\a\\AppData\\Local\\Microsoft\\Windows\\Fonts"],
+            "empty values are missing"
+        );
+        assert_eq!(
+            paths(windows_font_directories(None, None, None, None)),
+            ["C:\\Windows\\Fonts"],
+            "no variable and no home folder: the system folder remains"
+        );
     }
 }

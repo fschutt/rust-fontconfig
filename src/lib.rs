@@ -1692,6 +1692,22 @@ impl FcFontCache {
         Self::build_inner(None)
     }
 
+    /// Builds a cache from the font files below `dirs` and the built-in generic family
+    /// lists of this OS. `build()` makes the same scan, with the default font directories,
+    /// on a Linux that has no usable `fonts.conf`.
+    #[cfg(all(feature = "std", feature = "parsing"))]
+    pub fn build_from_dirs(dirs: &[PathBuf]) -> Self {
+        let cache = Self::default();
+        {
+            let mut state = cache.state_write();
+            state.fallback_config = FcFallbackConfig::os_defaults(OperatingSystem::current());
+            for (pattern, path) in FcScanDirectoriesInner(&scan_paths(dirs)) {
+                state.insert_disk_font(pattern, FontId::new(), path);
+            }
+        }
+        cache
+    }
+
     /// Filename-only scan: discovers fonts on disk, guesses metadata from.
     #[cfg(all(feature = "std", not(feature = "parsing")))]
     fn build_from_filenames() -> Self {
@@ -1777,24 +1793,26 @@ impl FcFontCache {
 
         #[cfg(target_os = "linux")]
         {
-            if let Some((font_entries, render_configs, system_aliases)) = FcScanDirectories() {
-                // The platform configuration is the authority; the built-in
-                // tables only fill what it leaves unsaid.
-                let mut config = FcFallbackConfig::default();
-                config.absorb_system_aliases(system_aliases);
-                config.merge_defaults(&state.fallback_config);
-                state.fallback_config = config;
-                for (mut pattern, path) in font_entries {
-                    if matches_filter(&pattern) {
-                        // Apply per-font render config if a matching family rule exists
-                        if let Some(family) = pattern.name.as_ref().or(pattern.family.as_ref()) {
-                            if let Some(rc) = render_configs.get(family) {
-                                pattern.render_config = rc.clone();
-                            }
+            let (font_entries, render_configs, system_aliases) = FcScanDirectories(
+                FcSystemConfig::from_system(),
+                &crate::config::font_directories(OperatingSystem::Linux),
+            );
+            // The platform configuration is the authority; the built-in
+            // tables only fill what it leaves unsaid.
+            let mut config = FcFallbackConfig::default();
+            config.absorb_system_aliases(system_aliases);
+            config.merge_defaults(&state.fallback_config);
+            state.fallback_config = config;
+            for (mut pattern, path) in font_entries {
+                if matches_filter(&pattern) {
+                    // Apply per-font render config if a matching family rule exists
+                    if let Some(family) = pattern.name.as_ref().or(pattern.family.as_ref()) {
+                        if let Some(rc) = render_configs.get(family) {
+                            pattern.render_config = rc.clone();
                         }
-                        let id = FontId::new();
-                        state.insert_disk_font(pattern, id, path);
                     }
+                    let id = FontId::new();
+                    state.insert_disk_font(pattern, id, path);
                 }
             }
         }
@@ -2363,25 +2381,33 @@ impl FcFontCache {
 
 #[cfg(all(feature = "std", feature = "parsing"))]
 #[allow(non_snake_case, dead_code)]
-fn FcScanDirectories() -> Option<(
+fn FcScanDirectories(
+    config: Option<FcSystemConfig>,
+    default_dirs: &[PathBuf],
+) -> (
     Vec<(FcPattern, FcFontPath)>,
     BTreeMap<String, FcFontRenderConfig>,
     BTreeMap<String, Vec<String>>,
-)> {
-    let config = FcSystemConfig::from_system()?;
-    if config.font_dirs.is_empty() {
-        return None;
+) {
+    let (dirs, render_configs, aliases) = match config {
+        Some(config) => (config.font_dirs, config.render_configs, config.aliases),
+        None => Default::default(),
+    };
+    let mut faces = FcScanDirectoriesInner(&scan_paths(&dirs));
+    // The configuration is the authority for directories, but no configuration, one that
+    // lists no `<dir>` and one whose directories hold no font all leave the default ones.
+    if faces.is_empty() {
+        faces = FcScanDirectoriesInner(&scan_paths(default_dirs));
     }
-    let dirs: Vec<(Option<String>, String)> = config
-        .font_dirs
-        .iter()
+    (faces, render_configs, aliases)
+}
+
+/// The directories as `FcScanDirectoriesInner` takes them.
+#[cfg(all(feature = "std", feature = "parsing"))]
+fn scan_paths(dirs: &[PathBuf]) -> Vec<(Option<String>, String)> {
+    dirs.iter()
         .map(|dir| (None, dir.to_string_lossy().into_owned()))
-        .collect();
-    Some((
-        FcScanDirectoriesInner(&dirs),
-        config.render_configs,
-        config.aliases,
-    ))
+        .collect()
 }
 
 /// Deepest chain of `<include>`s [`FcSystemConfig::parse_tree`] follows.
@@ -3164,6 +3190,10 @@ impl FaceTables for sparse::SparseFace<'_> {
 #[cfg(all(test, feature = "std", feature = "parsing"))]
 #[path = "shared_tables_test.rs"]
 mod shared_tables_test;
+
+#[cfg(all(test, feature = "std", feature = "parsing"))]
+#[path = "system_scan_test.rs"]
+mod system_scan_test;
 
 /// Returns the patterns of one face of a font file.
 #[cfg(all(feature = "std", feature = "parsing"))]
