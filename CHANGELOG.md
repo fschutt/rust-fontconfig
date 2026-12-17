@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [5.4.0] - 2026-12-17
 
 ### Added
 - Added `FcFontCache::build_from_dirs()` to build a cache from the font files below the given directories.
