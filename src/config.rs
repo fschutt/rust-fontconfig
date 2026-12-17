@@ -311,7 +311,6 @@ impl FcFallbackConfig {
                     Monospace,
                     &[
                         "Source Code Pro",
-                        "Cantarell",
                         "DejaVu Sans Mono",
                         "Roboto Mono",
                         "Ubuntu Monospace",
@@ -811,49 +810,109 @@ pub fn macos_font_asset_directories(assets: &Path) -> Vec<PathBuf> {
     dirs
 }
 
+/// `value` when it is set and not empty.
+fn non_empty(value: Option<&str>) -> Option<&str> {
+    value.filter(|value| !value.is_empty())
+}
+
+/// The home folder: `env_home` (the value of `HOME`, or of `USERPROFILE` on Windows) when it is set and
+/// not empty, else `account_home` (the home folder the system keeps for the account).
+fn home_folder(env_home: Option<&str>, account_home: Option<PathBuf>) -> Option<PathBuf> {
+    non_empty(env_home)
+        .map(PathBuf::from)
+        .or_else(|| account_home.filter(|home| !home.as_os_str().is_empty()))
+}
+
+/// The home folder of this process for the font directories of `os`.
+fn current_home(os: OperatingSystem) -> Option<PathBuf> {
+    let name = if os == OperatingSystem::Windows { "USERPROFILE" } else { "HOME" };
+    #[allow(deprecated)]
+    let account_home = std::env::home_dir();
+    home_folder(std::env::var(name).ok().as_deref(), account_home)
+}
+
+/// The font directories of a macOS: the system ones, the font `assets`, and `Library/Fonts` below `home`. The
+/// entries are written with `/`, whatever the host.
+fn macos_font_directories(assets: Vec<PathBuf>, home: Option<&Path>) -> Vec<PathBuf> {
+    let mut dirs = vec![PathBuf::from("/System/Library/Fonts"), PathBuf::from("/Library/Fonts")];
+    dirs.extend(assets);
+    if let Some(home) = home {
+        dirs.push(PathBuf::from(format!("{}/Library/Fonts", home.display())));
+    }
+    dirs
+}
+
+/// The font directories of a Linux: the usual ones, the ones below `home`, and `fonts/` below each
+/// absolute entry of `xdg_data_dirs` (`/usr/local/share:/usr/share` when it is unset or empty). The entries are
+/// written with `/`, whatever the host.
+fn linux_font_directories(home: Option<&Path>, xdg_data_dirs: Option<&str>) -> Vec<PathBuf> {
+    let mut dirs = vec![
+        PathBuf::from("/usr/share/fonts"),
+        PathBuf::from("/usr/local/share/fonts"),
+    ];
+    if let Some(home) = home {
+        dirs.push(PathBuf::from(format!("{}/.fonts", home.display())));
+        dirs.push(PathBuf::from(format!("{}/.local/share/fonts", home.display())));
+    }
+    let data_dirs = non_empty(xdg_data_dirs).unwrap_or("/usr/local/share:/usr/share");
+    for entry in data_dirs.split(':').filter(|entry| entry.starts_with('/')) {
+        let dir = PathBuf::from(format!("{}/fonts", entry.trim_end_matches('/')));
+        if !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    }
+    dirs
+}
+
+/// The font directories of a Windows: `Fonts` of the system root (`SystemRoot`, then `WINDIR`, then
+/// `C:\Windows`), and the font folder of the user, which is below `local_app_data` or else below `home`. The
+/// entries are written with `\`, whatever the host.
+fn windows_font_directories(
+    system_root: Option<&str>,
+    windir: Option<&str>,
+    local_app_data: Option<&str>,
+    home: Option<&Path>,
+) -> Vec<PathBuf> {
+    let root = non_empty(system_root).or(non_empty(windir)).unwrap_or("C:\\Windows");
+    let mut dirs = vec![PathBuf::from(format!("{}\\Fonts", root))];
+    match (non_empty(local_app_data), home) {
+        (Some(local), _) => dirs.push(PathBuf::from(format!("{}\\Microsoft\\Windows\\Fonts", local))),
+        (None, Some(home)) => dirs.push(PathBuf::from(format!(
+            "{}\\AppData\\Local\\Microsoft\\Windows\\Fonts",
+            home.display()
+        ))),
+        (None, None) => {}
+    }
+    dirs
+}
+
 /// Static system font directories per OS.
 /// All font directories (system + user-specific).
 pub fn font_directories(os: OperatingSystem) -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
+    let env = |name: &str| std::env::var(name).ok();
     match os {
-        OperatingSystem::MacOS => {
-            dirs.push(PathBuf::from("/System/Library/Fonts"));
-            dirs.push(PathBuf::from("/Library/Fonts"));
-            dirs.extend(macos_font_asset_directories(Path::new("/System/Library/AssetsV2")));
-            if let Ok(home) = std::env::var("HOME") {
-                dirs.push(PathBuf::from(format!("{}/Library/Fonts", home)));
-            }
-        }
-        OperatingSystem::Linux => {
-            dirs.push(PathBuf::from("/usr/share/fonts"));
-            dirs.push(PathBuf::from("/usr/local/share/fonts"));
-            if let Ok(home) = std::env::var("HOME") {
-                dirs.push(PathBuf::from(format!("{}/.fonts", home)));
-                dirs.push(PathBuf::from(format!("{}/.local/share/fonts", home)));
-            }
-        }
-        OperatingSystem::Windows => {
-            let system_root = std::env::var("SystemRoot")
-                .or_else(|_| std::env::var("WINDIR"))
-                .unwrap_or_else(|_| "C:\\Windows".to_string());
-            let user_profile =
-                std::env::var("USERPROFILE").unwrap_or_else(|_| "C:\\Users\\Default".to_string());
-            dirs.push(PathBuf::from(format!("{}\\Fonts", system_root)));
-            dirs.push(PathBuf::from(format!(
-                "{}\\AppData\\Local\\Microsoft\\Windows\\Fonts",
-                user_profile
-            )));
-        }
-        OperatingSystem::Android => {
-            dirs.push(PathBuf::from("/system/fonts"));
-            dirs.push(PathBuf::from("/product/fonts"));
-            dirs.push(PathBuf::from("/system_ext/fonts"));
-            dirs.push(PathBuf::from("/data/fonts"));
-        }
-        OperatingSystem::IOS | OperatingSystem::Wasm => {}
+        OperatingSystem::MacOS => macos_font_directories(
+            macos_font_asset_directories(Path::new("/System/Library/AssetsV2")),
+            current_home(os).as_deref(),
+        ),
+        OperatingSystem::Linux => linux_font_directories(
+            current_home(os).as_deref(),
+            env("XDG_DATA_DIRS").as_deref(),
+        ),
+        OperatingSystem::Windows => windows_font_directories(
+            env("SystemRoot").as_deref(),
+            env("WINDIR").as_deref(),
+            env("LOCALAPPDATA").as_deref(),
+            current_home(os).as_deref(),
+        ),
+        OperatingSystem::Android => vec![
+            PathBuf::from("/system/fonts"),
+            PathBuf::from("/product/fonts"),
+            PathBuf::from("/system_ext/fonts"),
+            PathBuf::from("/data/fonts"),
+        ],
+        OperatingSystem::IOS | OperatingSystem::Wasm => Vec::new(),
     }
-
-    dirs
 }
 
 /// Common font families for priority boosting, as human-readable names.

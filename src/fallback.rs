@@ -391,17 +391,29 @@ fn faces_for_families(
 }
 
 /// Finds the best faces matching the requested style globally, ignoring names.
-fn faces_unconfigured(state: &FcFontCacheInner, style: &FcPattern) -> Vec<FontMatch> {
-    let mut ranked: Vec<(RankKey, FontId, &FcPattern)> = state
+/// For `monospace` the fixed-pitch faces come first.
+fn faces_unconfigured(
+    state: &FcFontCacheInner,
+    style: &FcPattern,
+    generic: GenericFamily,
+) -> Vec<FontMatch> {
+    let fixed = matches!(
+        generic,
+        GenericFamily::Monospace | GenericFamily::UiMonospace
+    );
+    let mut ranked: Vec<(bool, RankKey, FontId, &FcPattern)> = state
         .metadata
         .iter()
-        .map(|(id, meta)| (RankKey::for_style(style, meta), *id, meta))
+        .map(|(id, meta)| {
+            let proportional = fixed && meta.monospace != PatternMatch::True;
+            (proportional, RankKey::for_style(style, meta), *id, meta)
+        })
         .collect();
     ranked.sort();
     ranked.truncate(MAX_FACES_PER_FAMILY);
     ranked
         .into_iter()
-        .map(|(_, id, meta)| font_match(id, meta))
+        .map(|(_, _, id, meta)| font_match(id, meta))
         .collect()
 }
 
@@ -495,8 +507,8 @@ pub(crate) fn build_chain(
     // If the stack matched nothing, fallback to best unconfigured fonts.
     if css_all.is_empty() {
         for group in &mut css_fallbacks {
-            if GenericFamily::from_css(&group.css_name).is_some() {
-                group.fonts = faces_unconfigured(state, style);
+            if let Some(generic) = GenericFamily::from_css(&group.css_name) {
+                group.fonts = faces_unconfigured(state, style, generic);
                 css_all.extend(ids(&group.fonts));
             }
         }
